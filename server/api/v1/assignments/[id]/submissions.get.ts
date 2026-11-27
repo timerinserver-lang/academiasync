@@ -1,0 +1,43 @@
+import { defineEventHandler, getRouterParam } from 'h3'
+import { getDb, getUserFullName } from '~/server/utils/db'
+import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
+
+export default defineEventHandler((event) => {
+  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const id = Number(getRouterParam(event, 'id'))
+  const db = getDb()
+
+  const assignment = db.assignments.find((a) => a.id === id)
+  if (!assignment) throw notFound('Assignment not found.')
+
+  const course = db.courses.find((c) => c.id === assignment.course_id)
+  if (user.role === 'INSTRUCTOR' && course?.instructor_id !== user.id) {
+    throw forbidden('You can only view submissions for courses you teach.')
+  }
+
+  return db.submissions
+    .filter((s) => s.assignment_id === id)
+    .map((s) => {
+      const stu = db.users.find((u) => u.id === s.student_id)
+      const prof = db.profiles.find((p) => p.user_id === s.student_id)
+      return {
+        ...s,
+        student_name: getUserFullName(s.student_id),
+        student_email: stu?.email,
+        student_institutional_id: prof?.institutional_id || null,
+        graded_by_name: s.graded_by_id ? getUserFullName(s.graded_by_id) : null,
+        assignment_title: assignment.title,
+        assignment_max_score: assignment.max_score,
+        assignment_passing_score: assignment.passing_score,
+        attachments: db.submission_attachments.filter((att) => att.submission_id === s.id),
+        histories: db.submission_histories
+          .filter((h) => h.submission_id === s.id)
+          .sort((a, b) => a.version_number - b.version_number)
+          .map((h) => ({
+            ...h,
+            acted_by_name: getUserFullName(h.acted_by_id),
+            acted_by_role: db.users.find((u) => u.id === h.acted_by_id)?.role,
+          })),
+      }
+    })
+})

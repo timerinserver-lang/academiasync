@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="AcademiaSync Logo">
+  <defs>
+    <linearGradient id="as-bg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B" />
+      <stop offset="55%" stop-color="#4338CA" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+    <linearGradient id="as-accent" x1="16" y1="16" x2="50" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4" />
+      <stop offset="100%" stop-color="#14B8A6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Squircle Badge -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#as-bg)" />
+  <rect x="3" y="3" width="58" height="58" rx="15" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2" />
+
+  <!-- Sync Orbit Arcs (top-right & bottom-left) -->
+  <path
+    d="M46 18.5A18 18 0 0 1 49.5 35"
+    stroke="url(#as-accent)"
+    stroke-width="2.6"
+    stroke-linecap="round"
+  />
+  <path
+    d="M18 45.5A18 18 0 0 1 14.5 29"
+    stroke="url(#as-accent)"
+    stroke-width="2.6"
+    stroke-linecap="round"
+  />
+
+  <!-- Stylized Graduation Cap Top -->
+  <path
+    d="M32 16L50 25L32 34L14 25L32 16Z"
+    fill="#FFFFFF"
+  />
+
+  <!-- Open Book / Academic Base -->
+  <path
+    d="M21 31.5V41.5C21 43.2 25.8 46.5 32 46.5C38.2 46.5 43 43.2 43 41.5V31.5L32 37L21 31.5Z"
+    fill="#E0E7FF"
+    fill-opacity="0.92"
+  />
+
+  <!-- Tassel + Sync Node -->
+  <path
+    d="M46 27V37.5"
+    stroke="#5EEAD4"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+  <circle cx="46" cy="39.5" r="2.6" fill="#5EEAD4" />
+</svg>
