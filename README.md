@@ -19,6 +19,7 @@ A full-stack, role-based **Outcomes-Based Education (OBE)** academic management 
 ## Quick Start
 
 ```bash
+cd frontend
 npm install
 npm run dev
 ```
@@ -29,7 +30,7 @@ Open **http://localhost:5173** and sign in with any demo account (password: `Pas
 - **Admin:** `admin@example.com`
 
 ## Connecting to an External NestJS Backend
-Copy `.env.example` to `.env` and set:
+Copy `frontend/.env.example` to `frontend/.env` and set:
 ```env
 NUXT_PUBLIC_API_BASE=http://localhost:3000/api/v1
 ```
