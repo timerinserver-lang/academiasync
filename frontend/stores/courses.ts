@@ -139,6 +139,21 @@ export const useCoursesStore = defineStore('courses', () => {
     return res
   }
 
+  async function recordFinalGrade(
+    enrollmentId: number,
+    payload: { status: 'GRADED' | 'INC'; finalGrade?: number | null; gradeRemarks?: string }
+  ) {
+    const res = await request<Enrollment>(`/enrollments/${enrollmentId}/final-grade`, {
+      method: 'PATCH',
+      body: payload,
+    })
+    if (current.value) {
+      await fetchCourse(current.value.id)
+    }
+    await fetchCourses()
+    return res
+  }
+
   async function createModule(
     courseId: number,
     payload: { title: string; summary?: string; sequence_order?: number; is_published?: boolean }
@@ -205,6 +220,7 @@ export const useCoursesStore = defineStore('courses', () => {
     createCourse,
     requestEnrollment,
     updateEnrollmentStatus,
+    recordFinalGrade,
     createModule,
     createAnnouncement,
     createOutcome,

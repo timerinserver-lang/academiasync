@@ -1,8 +1,9 @@
 // Shared Domain Types matching the 14-table AcademiaSync Backend Schema
 
 export type Role = 'ADMIN' | 'INSTRUCTOR' | 'STUDENT'
-export type EnrollmentStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'DROPPED'
-export type RosterStudentStatus = 'APPROVED' | 'PENDING' | 'REJECTED' | 'DROPPED' | 'UNENROLLED'
+export type EnrollmentStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'DROPPED' | 'WITHDRAWN'
+export type RosterStudentStatus = 'APPROVED' | 'PENDING' | 'REJECTED' | 'DROPPED' | 'WITHDRAWN' | 'UNENROLLED'
+export type FinalGradeStatus = 'INC' | 'GRADED'
 export type AssignmentCategory = 'QUIZ' | 'ACTIVITY' | 'LABORATORY' | 'PROJECT'
 export type SubmissionStatus = 'NOT_SUBMITTED' | 'SUBMITTED' | 'LATE' | 'RETURNED' | 'GRADED'
 export type PerformanceStatus = 'PENDING' | 'PASSED' | 'NEEDS_IMPROVEMENT'
@@ -61,6 +62,9 @@ export interface Course {
   co_attained_count?: number
   enrollment_status?: RosterStudentStatus
   enrollment_id?: number | null
+  final_grade?: number | null
+  final_grade_status?: FinalGradeStatus | null
+  grade_remarks?: string | null
 }
 
 // 5. course_modules
@@ -129,6 +133,9 @@ export interface CourseRosterStudent {
   status_note: string
   enrolled_at: string | null
   faculty_in_charge_name: string | null
+  final_grade?: number | null
+  final_grade_status?: FinalGradeStatus | null
+  grade_remarks?: string | null
 }
 
 // 9. assignments

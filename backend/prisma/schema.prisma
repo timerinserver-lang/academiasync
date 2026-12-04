@@ -1,0 +1,289 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  INSTRUCTOR
+  STUDENT
+}
+
+enum EnrollmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DROPPED
+  WITHDRAWN
+}
+
+enum FinalGradeStatus {
+  INC
+  GRADED
+}
+
+enum AssignmentCategory {
+  QUIZ
+  ACTIVITY
+  LABORATORY
+  PROJECT
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  LATE
+  RETURNED
+  GRADED
+}
+
+enum PerformanceStatus {
+  PENDING
+  PASSED
+  NEEDS_IMPROVEMENT
+}
+
+model User {
+  id                    Int                  @id @default(autoincrement())
+  email                 String               @unique @db.VarChar(255)
+  passwordHash          String               @map("password_hash") @db.VarChar(255)
+  role                  UserRole
+  isActive              Boolean              @default(true) @map("is_active")
+  createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  profile               Profile?
+  refreshTokens         RefreshToken[]
+  taughtCourses         Course[]             @relation("CourseInstructor")
+  authoredAnnouncements CourseAnnouncement[] @relation("AnnouncementAuthor")
+  enrollments           Enrollment[]         @relation("EnrollmentStudent")
+  supervisedEnrollments Enrollment[]         @relation("EnrollmentFaculty")
+  gradedEnrollments     Enrollment[]         @relation("EnrollmentGrader")
+  submissions           Submission[]         @relation("SubmissionStudent")
+  gradedSubmissions     Submission[]         @relation("SubmissionGrader")
+  histories             SubmissionHistory[]  @relation("HistoryActor")
+  sentMessages          Message[]            @relation("MessageSender")
+  receivedMessages      Message[]            @relation("MessageRecipient")
+
+  @@map("users")
+}
+
+model Profile {
+  id              Int     @id @default(autoincrement())
+  userId          Int     @unique @map("user_id")
+  firstName       String  @map("first_name") @db.VarChar(100)
+  lastName        String  @map("last_name") @db.VarChar(100)
+  institutionalId String? @unique @map("institutional_id") @db.VarChar(50)
+  department      String? @db.VarChar(120)
+  programOrTitle  String? @map("program_or_title") @db.VarChar(120)
+  contactNumber   String? @map("contact_number") @db.VarChar(30)
+  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(255)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Course {
+  id            Int                  @id @default(autoincrement())
+  courseCode    String               @unique @map("course_code") @db.VarChar(50)
+  title         String               @db.VarChar(200)
+  description   String?
+  instructorId  Int                  @map("instructor_id")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+  instructor    User                 @relation("CourseInstructor", fields: [instructorId], references: [id])
+  modules       CourseModule[]
+  announcements CourseAnnouncement[]
+  outcomes      CourseOutcome[]
+  enrollments   Enrollment[]
+  assignments   Assignment[]
+  messages      Message[]
+
+  @@index([instructorId])
+  @@map("courses")
+}
+
+model CourseModule {
+  id            Int          @id @default(autoincrement())
+  courseId      Int          @map("course_id")
+  title         String       @db.VarChar(200)
+  summary       String?
+  sequenceOrder Int          @map("sequence_order")
+  isPublished   Boolean      @default(true) @map("is_published")
+  course        Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  assignments   Assignment[]
+
+  @@unique([courseId, sequenceOrder])
+  @@map("course_modules")
+}
+
+model CourseAnnouncement {
+  id        Int      @id @default(autoincrement())
+  courseId  Int      @map("course_id")
+  authorId  Int      @map("author_id")
+  title     String   @db.VarChar(200)
+  content   String
+  isPinned  Boolean  @default(false) @map("is_pinned")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  author    User     @relation("AnnouncementAuthor", fields: [authorId], references: [id])
+
+  @@index([courseId, isPinned])
+  @@map("course_announcements")
+}
+
+model CourseOutcome {
+  id          Int          @id @default(autoincrement())
+  courseId    Int          @map("course_id")
+  coCode      String       @map("co_code") @db.VarChar(20)
+  description String
+  targetPct   Decimal      @default(60.00) @map("target_pct") @db.Decimal(5, 2)
+  course      Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  assignments Assignment[]
+
+  @@unique([courseId, coCode])
+  @@map("course_outcomes")
+}
+
+model Enrollment {
+  id                Int              @id @default(autoincrement())
+  studentId         Int              @map("student_id")
+  courseId          Int              @map("course_id")
+  facultyInChargeId Int?             @map("faculty_in_charge_id")
+  enrollmentStatus  EnrollmentStatus @default(PENDING) @map("enrollment_status")
+
+  finalGrade       Decimal?          @map("final_grade") @db.Decimal(3, 2)
+  finalGradeStatus FinalGradeStatus? @map("final_grade_status")
+  gradeRemarks     String?           @map("grade_remarks")
+  gradedById       Int?              @map("graded_by_id")
+  gradedAt         DateTime?         @map("graded_at") @db.Timestamptz
+
+  enrolledAt DateTime @default(now()) @map("enrolled_at") @db.Timestamptz
+
+  student         User   @relation("EnrollmentStudent", fields: [studentId], references: [id])
+  course          Course @relation(fields: [courseId], references: [id])
+  facultyInCharge User?  @relation("EnrollmentFaculty", fields: [facultyInChargeId], references: [id])
+  gradedBy        User?  @relation("EnrollmentGrader", fields: [gradedById], references: [id])
+
+  @@unique([studentId, courseId])
+  @@index([courseId, enrollmentStatus])
+  @@map("enrollments")
+}
+
+model Assignment {
+  id               Int                @id @default(autoincrement())
+  courseId         Int                @map("course_id")
+  coId             Int                @map("co_id")
+  moduleId         Int?               @map("module_id")
+  title            String             @db.VarChar(200)
+  category         AssignmentCategory
+  maxScore         Int                @map("max_score")
+  passingScore     Int                @map("passing_score")
+  weightPercentage Decimal            @map("weight_percentage") @db.Decimal(5, 2)
+  dueDate          DateTime           @map("due_date") @db.Timestamptz
+  course           Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  outcome          CourseOutcome      @relation(fields: [coId], references: [id])
+  module           CourseModule?      @relation(fields: [moduleId], references: [id])
+  rubrics          AssignmentRubric[]
+  submissions      Submission[]
+
+  @@index([courseId])
+  @@map("assignments")
+}
+
+model AssignmentRubric {
+  id             Int        @id @default(autoincrement())
+  assignmentId   Int        @map("assignment_id")
+  criterionTitle String     @map("criterion_title") @db.VarChar(150)
+  criterionDesc  String?    @map("criterion_desc")
+  maxPoints      Int        @map("max_points")
+  weightPct      Decimal    @map("weight_pct") @db.Decimal(5, 2)
+  assignment     Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@map("assignment_rubrics")
+}
+
+model Submission {
+  id                Int                    @id @default(autoincrement())
+  assignmentId      Int                    @map("assignment_id")
+  studentId         Int                    @map("student_id")
+  gradedById        Int?                   @map("graded_by_id")
+  submissionStatus  SubmissionStatus       @map("submission_status")
+  contentUrl        String                 @map("content_url")
+  rawScore          Int?                   @map("raw_score")
+  percentageScore   Decimal?               @map("percentage_score") @db.Decimal(5, 2)
+  performanceStatus PerformanceStatus      @default(PENDING) @map("performance_status")
+  feedback          String?
+  submittedAt       DateTime               @default(now()) @map("submitted_at") @db.Timestamptz
+  gradedAt          DateTime?              @map("graded_at") @db.Timestamptz
+  assignment        Assignment             @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student           User                   @relation("SubmissionStudent", fields: [studentId], references: [id])
+  gradedBy          User?                  @relation("SubmissionGrader", fields: [gradedById], references: [id])
+  attachments       SubmissionAttachment[]
+  histories         SubmissionHistory[]
+
+  @@unique([assignmentId, studentId])
+  @@map("submissions")
+}
+
+model SubmissionAttachment {
+  id           Int        @id @default(autoincrement())
+  submissionId Int        @map("submission_id")
+  fileName     String     @map("file_name") @db.VarChar(255)
+  fileUrl      String     @map("file_url")
+  fileType     String?    @map("file_type") @db.VarChar(60)
+  uploadedAt   DateTime   @default(now()) @map("uploaded_at") @db.Timestamptz
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@map("submission_attachments")
+}
+
+model SubmissionHistory {
+  id                 Int              @id @default(autoincrement())
+  submissionId       Int              @map("submission_id")
+  actedById          Int              @map("acted_by_id")
+  versionNumber      Int              @map("version_number")
+  statusSnapshot     SubmissionStatus @map("status_snapshot")
+  contentUrlSnapshot String?          @map("content_url_snapshot")
+  scoreSnapshot      Int?             @map("score_snapshot")
+  remarks            String?
+  recordedAt         DateTime         @default(now()) @map("recorded_at") @db.Timestamptz
+  submission         Submission       @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  actedBy            User             @relation("HistoryActor", fields: [actedById], references: [id])
+
+  @@unique([submissionId, versionNumber])
+  @@index([submissionId, recordedAt])
+  @@map("submission_histories")
+}
+
+model Message {
+  id          Int      @id @default(autoincrement())
+  senderId    Int      @map("sender_id")
+  recipientId Int      @map("recipient_id")
+  courseId    Int?     @map("course_id")
+  subject     String   @db.VarChar(200)
+  body        String
+  isRead      Boolean  @default(false) @map("is_read")
+  sentAt      DateTime @default(now()) @map("sent_at") @db.Timestamptz
+  sender      User     @relation("MessageSender", fields: [senderId], references: [id])
+  recipient   User     @relation("MessageRecipient", fields: [recipientId], references: [id])
+  course      Course?  @relation(fields: [courseId], references: [id])
+
+  @@index([recipientId, isRead, sentAt])
+  @@map("messages")
+}

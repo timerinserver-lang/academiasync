@@ -1,0 +1,53 @@
+import { defineEventHandler, getRouterParam, readBody } from 'h3'
+import { getDb, getUserFullName } from '~/server/utils/db'
+import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
+
+export default defineEventHandler(async (event) => {
+  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const id = Number(getRouterParam(event, 'id'))
+  const db = getDb()
+
+  const enr = db.enrollments.find((e) => e.id === id) as any
+  if (!enr) throw notFound('Enrollment record not found.')
+
+  const course = db.courses.find((c) => c.id === enr.course_id)
+  if (!course) throw notFound('Associated course not found.')
+  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
+    throw forbidden('Only the assigned course instructor or an administrator can record a final grade.')
+  }
+  if (enr.enrollment_status !== 'APPROVED') {
+    throw badRequest('Final grades can only be recorded for APPROVED enrollments.')
+  }
+
+  const body = await readBody(event)
+  const status = String(body?.status || body?.final_grade_status || '').toUpperCase()
+  const rawGrade = body?.finalGrade ?? body?.final_grade
+  const remarks = body?.gradeRemarks ?? body?.grade_remarks ?? null
+
+  if (!['GRADED', 'INC'].includes(status)) {
+    throw badRequest('status must be GRADED or INC.')
+  }
+
+  let finalGrade: number | null = null
+  if (status === 'GRADED') {
+    finalGrade = Number(rawGrade)
+    if (rawGrade === undefined || rawGrade === null || Number.isNaN(finalGrade) || finalGrade < 1.0 || finalGrade > 5.0) {
+      throw badRequest('A numerical final grade between 1.00 and 5.00 is required for GRADED.')
+    }
+  } else if (rawGrade !== undefined && rawGrade !== null && rawGrade !== '') {
+    throw badRequest('INC status must not include a numerical final grade.')
+  }
+
+  enr.final_grade_status = status
+  enr.final_grade = finalGrade
+  enr.grade_remarks = remarks ? String(remarks).trim() : null
+  enr.graded_by_id = user.id
+  enr.graded_at = new Date().toISOString()
+
+  return {
+    ...enr,
+    student_name: getUserFullName(enr.student_id),
+    course_code: course.course_code,
+    graded_by_name: getUserFullName(user.id),
+  }
+})

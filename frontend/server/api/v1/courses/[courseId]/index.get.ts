@@ -114,6 +114,9 @@ export default defineEventHandler((event) => {
         faculty_in_charge_name: enr?.faculty_in_charge_id
           ? getUserFullName(enr.faculty_in_charge_id)
           : null,
+        final_grade: (enr as any)?.final_grade ?? null,
+        final_grade_status: (enr as any)?.final_grade_status ?? null,
+        grade_remarks: (enr as any)?.grade_remarks ?? null,
       }
     })
   }

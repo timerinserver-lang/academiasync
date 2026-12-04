@@ -54,6 +54,56 @@ const confirmModal = reactive<{
   reason: '',
 })
 
+// Course-level Final Grade / INC modal (Endpoint #29: PATCH /enrollments/:id/final-grade)
+const finalGradeModal = reactive<{
+  open: boolean
+  enrollmentId: number | null
+  studentName: string
+  status: 'GRADED' | 'INC'
+  finalGrade: string
+  gradeRemarks: string
+  saving: boolean
+  errors: string[]
+}>({
+  open: false,
+  enrollmentId: null,
+  studentName: '',
+  status: 'GRADED',
+  finalGrade: '1.75',
+  gradeRemarks: '',
+  saving: false,
+  errors: [],
+})
+
+function openFinalGradeModal(stu: CourseRosterStudent) {
+  finalGradeModal.open = true
+  finalGradeModal.enrollmentId = stu.enrollment_id
+  finalGradeModal.studentName = `${stu.first_name} ${stu.last_name}`
+  finalGradeModal.status = stu.final_grade_status || 'GRADED'
+  finalGradeModal.finalGrade = stu.final_grade ? String(stu.final_grade) : '1.75'
+  finalGradeModal.gradeRemarks = stu.grade_remarks || ''
+  finalGradeModal.errors = []
+}
+
+async function submitFinalGrade() {
+  if (!finalGradeModal.enrollmentId) return
+  finalGradeModal.errors = []
+  finalGradeModal.saving = true
+  try {
+    await coursesStore.recordFinalGrade(finalGradeModal.enrollmentId, {
+      status: finalGradeModal.status,
+      finalGrade: finalGradeModal.status === 'GRADED' ? Number(finalGradeModal.finalGrade) : undefined,
+      gradeRemarks: finalGradeModal.gradeRemarks.trim() || undefined,
+    })
+    finalGradeModal.open = false
+    toast.success(`Course final grade (${finalGradeModal.status}) recorded for ${finalGradeModal.studentName}.`)
+  } catch (err) {
+    finalGradeModal.errors = extractApiError(err)
+  } finally {
+    finalGradeModal.saving = false
+  }
+}
+
 const selectedStudentId = ref<number | null>(null)
 const actionErr = ref<string[]>([])
 const busyId = ref<number | null>(null)
@@ -815,6 +865,11 @@ async function submitAssignment() {
                 </td>
                 <td class="text-xs text-muted">
                   <div>{{ stu.status_note }}</div>
+                  <div v-if="stu.final_grade_status" class="mt-1">
+                    <span class="badge" :class="stu.final_grade_status === 'GRADED' ? 'badge-brand' : 'badge-warning'">
+                      {{ stu.final_grade_status === 'GRADED' ? `Final Grade: ${Number(stu.final_grade).toFixed(2)}` : 'Status: INC' }}
+                    </span>
+                  </div>
                   <div v-if="stu.faculty_in_charge_name" class="mt-1">
                     Supervisor: {{ stu.faculty_in_charge_name }}
                   </div>
@@ -841,6 +896,14 @@ async function submitAssignment() {
                     </template>
                     <template v-else-if="stu.status === 'APPROVED' && stu.enrollment_id">
                       <button
+                        type="button"
+                        class="btn btn-outline btn-sm"
+                        @click="openFinalGradeModal(stu)"
+                      >
+                        {{ stu.final_grade_status ? 'Edit Grade' : 'Final Grade' }}
+                      </button>
+                      <button
+                        v-if="!stu.final_grade_status"
                         type="button"
                         class="btn btn-ghost btn-sm"
                         :disabled="busyId === stu.enrollment_id"
@@ -887,6 +950,50 @@ async function submitAssignment() {
             {{ confirmModal.actionLabel }}
           </button>
         </div>
+      </AppModal>
+
+      <!-- COURSE-LEVEL FINAL GRADE / INC MODAL -->
+      <AppModal
+        :open="finalGradeModal.open"
+        :title="`Course Final Grade — ${finalGradeModal.studentName}`"
+        subtitle="Record a numerical grade (1.00–5.00) or INC status for this approved enrollment."
+        @close="finalGradeModal.open = false"
+      >
+        <AlertBanner v-if="finalGradeModal.errors.length" type="error" :messages="finalGradeModal.errors" />
+        <form @submit.prevent="submitFinalGrade">
+          <div class="form-group">
+            <label for="fg-status" class="form-label">Grade Status *</label>
+            <select id="fg-status" v-model="finalGradeModal.status" class="form-select">
+              <option value="GRADED">GRADED (Numerical 1.00 – 5.00)</option>
+              <option value="INC">INC (Incomplete — no numerical grade)</option>
+            </select>
+          </div>
+          <FormField
+            v-if="finalGradeModal.status === 'GRADED'"
+            v-model="finalGradeModal.finalGrade"
+            name="fg_val"
+            label="Numerical Final Grade (1.00 to 5.00)"
+            type="number"
+            :min="1"
+            :max="5"
+            hint="Standard CSU grading scale (1.00 highest, 3.00 passing, 5.00 failed)."
+            required
+          />
+          <FormField
+            v-model="finalGradeModal.gradeRemarks"
+            name="fg_remarks"
+            label="Grade Remarks (Optional)"
+            type="textarea"
+            :rows="2"
+            placeholder="e.g. Completed all requirements."
+          />
+          <div class="flex justify-between gap-2 mt-4">
+            <button type="button" class="btn btn-ghost" @click="finalGradeModal.open = false">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="finalGradeModal.saving">
+              {{ finalGradeModal.saving ? 'Saving...' : 'Save Final Grade' }}
+            </button>
+          </div>
+        </form>
       </AppModal>
 
       <!-- MODAL: ADD MODULE -->
