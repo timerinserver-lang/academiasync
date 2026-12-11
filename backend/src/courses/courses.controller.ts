@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -27,7 +29,7 @@ export class CoursesController {
   }
 
   @Post()
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('ADMIN')
   create(@Body() dto: any, @CurrentUser() actor: any) {
     return this.service.createCourse(dto, actor);
   }
@@ -38,6 +40,33 @@ export class CoursesController {
     @CurrentUser() actor: any,
   ) {
     return this.service.getCourseDetail(courseId, actor);
+  }
+
+  @Post(':courseId/instructors')
+  @Roles('ADMIN')
+  assignInstructor(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Body() dto: any,
+  ) {
+    return this.service.assignInstructor(courseId, dto);
+  }
+
+  @Put(':courseId/instructors')
+  @Roles('ADMIN')
+  syncInstructors(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Body() dto: any,
+  ) {
+    return this.service.syncInstructors(courseId, dto);
+  }
+
+  @Delete(':courseId/instructors/:instructorId')
+  @Roles('ADMIN')
+  removeInstructor(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('instructorId', ParseIntPipe) instructorId: number,
+  ) {
+    return this.service.removeInstructor(courseId, instructorId);
   }
 
   @Get(':courseId/modules')

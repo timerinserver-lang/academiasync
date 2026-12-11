@@ -19,9 +19,25 @@ const notifOpen = ref(false)
 onMounted(() => {
   if (auth.isAuthenticated) {
     msgStore.fetchMessages().catch(() => {})
+    coursesStore.fetchEnrollments().catch(() => {})
+    subStore.fetchMine().catch(() => {})
   }
   window.addEventListener('click', onWindowClick)
 })
+
+async function markAllMessagesRead() {
+  const unread = msgStore.messages.filter((m) => m.recipient_id === auth.user?.id && !m.is_read)
+  for (const m of unread) {
+    await msgStore.markRead(m.id).catch(() => {})
+  }
+}
+
+async function onNotifClick(n: { id: string; messageId?: number }) {
+  if (n.messageId) {
+    await msgStore.markRead(n.messageId).catch(() => {})
+  }
+  closeMenu()
+}
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', onWindowClick)
@@ -35,19 +51,20 @@ function onWindowClick(e: MouseEvent) {
 }
 
 const notifications = computed(() => {
-  const items: { id: string; title: string; subtitle: string; to: string; badge: string; tone: string }[] = []
+  const items: { id: string; messageId?: number; title: string; subtitle: string; to: string; badge: string; tone: string }[] = []
 
   // Unread messages
   msgStore.messages
     .filter((m) => m.recipient_id === auth.user?.id && !m.is_read)
-    .slice(0, 3)
+    .slice(0, 4)
     .forEach((m) => {
       items.push({
         id: `msg-${m.id}`,
+        messageId: m.id,
         title: m.subject,
         subtitle: `From ${m.sender_name} (${m.sender_role})`,
         to: '/messages',
-        badge: 'Message',
+        badge: 'Unread Message',
         tone: 'badge-accent',
       })
     })
@@ -206,7 +223,17 @@ function closeMenu() {
           <div v-if="notifOpen" class="notif-popover animate-in" role="region" aria-label="Recent notifications">
             <div class="notif-head">
               <strong>Notifications</strong>
-              <NuxtLink to="/messages" class="text-xs fw-600" @click="closeMenu">View inbox →</NuxtLink>
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="msgStore.unreadCount > 0"
+                  type="button"
+                  class="text-xs fw-600 notif-mark-btn"
+                  @click.stop="markAllMessagesRead"
+                >
+                  Mark read
+                </button>
+                <NuxtLink to="/messages" class="text-xs fw-600" @click="closeMenu">Inbox →</NuxtLink>
+              </div>
             </div>
             <div v-if="!notifications.length" class="notif-empty text-sm text-muted">
               You're all caught up! No new alerts.
@@ -217,7 +244,7 @@ function closeMenu() {
                 :key="n.id"
                 :to="n.to"
                 class="notif-item"
-                @click="closeMenu"
+                @click="onNotifClick(n)"
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="badge" :class="n.tone">{{ n.badge }}</span>
@@ -349,6 +376,16 @@ function closeMenu() {
   padding: 0.8rem 1rem;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
+}
+.notif-mark-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent-700);
+  cursor: pointer;
+  padding: 0;
+}
+.notif-mark-btn:hover {
+  text-decoration: underline;
 }
 .notif-empty {
   padding: 1.4rem 1rem;

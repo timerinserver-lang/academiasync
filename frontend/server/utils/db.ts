@@ -49,6 +49,15 @@ export interface DbCourse {
   updated_at: string
 }
 
+// Bridging table: COURSES (N) <-> (N) INSTRUCTORS
+export interface DbCourseInstructor {
+  id: number
+  course_id: number
+  instructor_id: number
+  is_primary: boolean
+  assigned_at: string
+}
+
 export interface DbCourseModule {
   id: number
   course_id: number
@@ -75,6 +84,9 @@ export interface DbCourseOutcome {
   co_code: string
   description: string
   target_pct: number
+  weight_pct?: number | null
+  po_mapping?: string | null
+  domain_tag?: string | null
 }
 
 export interface DbEnrollment {
@@ -94,6 +106,7 @@ export interface DbAssignment {
   title: string
   description: string | null
   category: AssignmentCategory
+  domain_tag?: string | null
   max_score: number
   passing_score: number
   weight_percentage: number
@@ -162,6 +175,7 @@ export interface DatabaseState {
   profiles: DbProfile[]
   refresh_tokens: DbRefreshToken[]
   courses: DbCourse[]
+  course_instructors: DbCourseInstructor[]
   course_modules: DbCourseModule[]
   course_announcements: DbCourseAnnouncement[]
   course_outcomes: DbCourseOutcome[]
@@ -362,10 +376,10 @@ function createInitialDb(): DatabaseState {
       },
       {
         id: 2,
-        course_code: 'IT-210',
-        title: 'Database Management Systems',
+        course_code: 'IT 108',
+        title: 'Advanced Database Management Systems',
         description:
-          'Relational database design, Third Normal Form (3NF), ERD modeling, SQL optimization, transactions, and PostgreSQL administration.',
+          'Practical study of advanced SQL queries, Database Design & Modeling (ER normalization 1NF–BCNF, schema design, views, indexing), Functions, Stored Procedures, Transaction Management & Authorization Control (triggers, RBAC, backup & recovery), distributed/cloud architectures, and NoSQL databases. (Lecture: 2 units · Lab: 1 unit · Pre-req: IS 113 · OBE Target: ≥80% of class attains ≥60% on all COs)',
         instructor_id: 5,
         created_at: daysAgo(50),
         updated_at: daysAgo(4),
@@ -390,6 +404,13 @@ function createInitialDb(): DatabaseState {
         created_at: daysAgo(42),
         updated_at: daysAgo(5),
       },
+    ],
+    course_instructors: [
+      { id: 1, course_id: 1, instructor_id: 2, is_primary: true, assigned_at: daysAgo(55) },
+      { id: 2, course_id: 1, instructor_id: 5, is_primary: false, assigned_at: daysAgo(40) },
+      { id: 3, course_id: 2, instructor_id: 5, is_primary: true, assigned_at: daysAgo(50) },
+      { id: 4, course_id: 3, instructor_id: 2, is_primary: true, assigned_at: daysAgo(48) },
+      { id: 5, course_id: 4, instructor_id: 5, is_primary: true, assigned_at: daysAgo(42) },
     ],
     course_modules: [
       {
@@ -419,8 +440,9 @@ function createInitialDb(): DatabaseState {
       {
         id: 4,
         course_id: 2,
-        title: 'Module 1: Relational Modeling & Normalization',
-        summary: '1NF, 2NF, and 3NF decomposition with practical academic schema case studies.',
+        title: 'Module 1 (Weeks 2–7): SQL Joins, Subqueries & Normalization (CO1)',
+        summary:
+          'Basic SQL & Joins review, subqueries across clauses, and 1NF/2NF/3NF/BCNF normalization with real-world case studies.',
         sequence_order: 1,
         is_published: true,
       },
@@ -430,6 +452,24 @@ function createInitialDb(): DatabaseState {
         title: 'Module 1: Computing Architecture & Ethics',
         summary: 'Overview of hardware/software layers and Philippine Data Privacy Act (RA 10173).',
         sequence_order: 1,
+        is_published: true,
+      },
+      {
+        id: 6,
+        course_id: 2,
+        title: 'Module 2 (Weeks 8–12): Views, Indexing, Functions, Procedures & Triggers (CO2)',
+        summary:
+          'Controlled data access via database views, B-tree/hash indexing performance, custom SQL functions, stored procedures with error handling, and triggers.',
+        sequence_order: 2,
+        is_published: true,
+      },
+      {
+        id: 7,
+        course_id: 2,
+        title: 'Module 3 (Weeks 13–16): RBAC Security, Backup & Recovery, Architectures & NoSQL (CO3)',
+        summary:
+          'CIA triad, PostgreSQL roles & privileges, backup/recovery strategies, distributed & cloud DBMS architectures, and non-structured/graph databases.',
+        sequence_order: 3,
         is_published: true,
       },
     ],
@@ -475,6 +515,9 @@ function createInitialDb(): DatabaseState {
         co_code: 'CO1',
         description: 'Design normalized relational schemas (3NF) and modular RESTful API specifications.',
         target_pct: 60.0,
+        weight_pct: 31.25,
+        po_mapping: 'PO-1: E, PO-2: E, PO-4: E, PO-6: D',
+        domain_tag: 'C',
       },
       {
         id: 2,
@@ -482,6 +525,9 @@ function createInitialDb(): DatabaseState {
         co_code: 'CO2',
         description: 'Implement JWT authentication, refresh token rotation, RBAC guards, and DTO validation.',
         target_pct: 60.0,
+        weight_pct: 43.75,
+        po_mapping: 'PO-1: E, PO-2: E, PO-3: E, PO-4: E, PO-6: D',
+        domain_tag: 'C/P',
       },
       {
         id: 3,
@@ -489,20 +535,31 @@ function createInitialDb(): DatabaseState {
         co_code: 'CO3',
         description: 'Build accessible, responsive component-based interfaces with reactive state management.',
         target_pct: 65.0,
+        weight_pct: 25.0,
+        po_mapping: 'PO-1: E, PO-2: E, PO-3: E, PO-4: E, PO-6: D',
+        domain_tag: 'C/A/P',
       },
       {
         id: 4,
         course_id: 2,
         co_code: 'CO1',
-        description: 'Model complex organizational requirements into 3NF Entity-Relationship Diagrams.',
+        description:
+          'Comprehend and Evaluate the role of database management systems in information technology applications within organizations/industry.',
         target_pct: 60.0,
+        weight_pct: 31.25,
+        po_mapping: 'PO-1: E, PO-2: E, PO-4: E, PO-6: D',
+        domain_tag: 'C/P/A',
       },
       {
         id: 5,
         course_id: 2,
         co_code: 'CO2',
-        description: 'Write performant PostgreSQL queries with ACID transaction guarantees.',
+        description:
+          'Demonstrate and Analyze an existing organization/industry process flow to design and implement a more structured database model that matches the standards based under realistic constraints and conditions.',
         target_pct: 60.0,
+        weight_pct: 43.75,
+        po_mapping: 'PO-1: E, PO-2: E, PO-3: E, PO-4: E, PO-6: D',
+        domain_tag: 'C/P/A',
       },
       {
         id: 6,
@@ -510,6 +567,9 @@ function createInitialDb(): DatabaseState {
         co_code: 'CO1',
         description: 'Explain core computing components and apply ethical data privacy principles.',
         target_pct: 60.0,
+        weight_pct: 100.0,
+        po_mapping: 'PO-1: I, PO-4: E',
+        domain_tag: 'C',
       },
       {
         id: 7,
@@ -517,6 +577,20 @@ function createInitialDb(): DatabaseState {
         co_code: 'CO1',
         description: 'Apply WCAG 2.2 accessibility and user-centered design principles to web interfaces.',
         target_pct: 65.0,
+        weight_pct: 100.0,
+        po_mapping: 'PO-2: E, PO-3: E, PO-6: D',
+        domain_tag: 'C/P',
+      },
+      {
+        id: 8,
+        course_id: 2,
+        co_code: 'CO3',
+        description:
+          'Construct complex queries including subqueries and join operations, implement triggers, set user authorization & privileges for database security.',
+        target_pct: 60.0,
+        weight_pct: 25.0,
+        po_mapping: 'PO-1: E, PO-2: E, PO-3: E, PO-4: E, PO-6: D',
+        domain_tag: 'C/P/A',
       },
     ],
     enrollments: [
@@ -592,6 +666,7 @@ function createInitialDb(): DatabaseState {
         description:
           'Submit your normalized 14-table ERD diagram, data dictionary, and RESTful endpoint matrix following OpenAPI conventions.',
         category: 'LABORATORY',
+        domain_tag: 'C/P',
         max_score: 100,
         passing_score: 60,
         weight_percentage: 50.0,
@@ -606,6 +681,7 @@ function createInitialDb(): DatabaseState {
         description:
           'Implement login, refresh token rotation, logout revocation, and role guards for STUDENT, INSTRUCTOR, and ADMIN.',
         category: 'LABORATORY',
+        domain_tag: 'C/P',
         max_score: 50,
         passing_score: 30,
         weight_percentage: 50.0,
@@ -620,6 +696,7 @@ function createInitialDb(): DatabaseState {
         description:
           'Build a responsive Nuxt 3 + Pinia portal with CO-mapped rubric grading, submission history tracking, and WCAG 2.2 AA compliance.',
         category: 'PROJECT',
+        domain_tag: 'C/A/P',
         max_score: 100,
         passing_score: 65,
         weight_percentage: 100.0,
@@ -630,14 +707,15 @@ function createInitialDb(): DatabaseState {
         course_id: 2,
         co_id: 4,
         module_id: 4,
-        title: 'Activity 1: Academic Schema Normalization Exercise',
+        title: 'Activity Sheet #1: Basic SQL Joins & Aggregate Functions',
         description:
-          'Decompose the unnormalized enrollment spreadsheet into 3NF tables with primary, foreign, and composite unique keys.',
+          'Write and execute PostgreSQL queries demonstrating INNER/LEFT JOINs, GROUP BY aggregates, subqueries, and normalization analysis (IT 108 CO1).',
         category: 'ACTIVITY',
+        domain_tag: 'C',
         max_score: 50,
         passing_score: 30,
-        weight_percentage: 100.0,
-        due_date: daysFromNow(5),
+        weight_percentage: 38.4,
+        due_date: daysAgo(6),
       },
       {
         id: 505,
@@ -648,10 +726,86 @@ function createInitialDb(): DatabaseState {
         description:
           'Answer the scenario-based questions on data minimization, consent, and access isolation in academic software.',
         category: 'QUIZ',
+        domain_tag: 'C',
         max_score: 30,
         passing_score: 18,
         weight_percentage: 100.0,
         due_date: daysFromNow(10),
+      },
+      {
+        id: 506,
+        course_id: 2,
+        co_id: 4,
+        module_id: 4,
+        title: 'Midterm Written Exam (CO1 Component)',
+        description:
+          'Evaluate DBMS architecture, SQL query optimization, subqueries, and 1NF–BCNF normalization concepts.',
+        category: 'EXAM',
+        domain_tag: 'C',
+        max_score: 100,
+        passing_score: 60,
+        weight_percentage: 36.0,
+        due_date: daysAgo(2),
+      },
+      {
+        id: 507,
+        course_id: 2,
+        co_id: 4,
+        module_id: 4,
+        title: 'MCO1 Technical Paper & Presentation: Organization DB Model',
+        description:
+          'Analyze a real-world organization process flow and present a normalized 3NF/BCNF PostgreSQL schema.',
+        category: 'PRESENTATION',
+        domain_tag: 'C/A/P',
+        max_score: 100,
+        passing_score: 60,
+        weight_percentage: 25.6,
+        due_date: daysFromNow(4),
+      },
+      {
+        id: 508,
+        course_id: 2,
+        co_id: 5,
+        module_id: 6,
+        title: 'Activity Sheet #4: Database Views, Indexing & Functions',
+        description:
+          'Create controlled database views, evaluate B-tree index performance, and implement custom PL/pgSQL functions.',
+        category: 'LABORATORY',
+        domain_tag: 'C/P',
+        max_score: 50,
+        passing_score: 30,
+        weight_percentage: 42.86,
+        due_date: daysFromNow(6),
+      },
+      {
+        id: 509,
+        course_id: 2,
+        co_id: 5,
+        module_id: 6,
+        title: 'MCO2 Technical Paper: Stored Procedures & Triggers Implementation',
+        description:
+          'Deliver structured PostgreSQL stored procedures with error handling and automated audit triggers.',
+        category: 'PROJECT',
+        domain_tag: 'C/A/P',
+        max_score: 100,
+        passing_score: 60,
+        weight_percentage: 57.14,
+        due_date: daysFromNow(9),
+      },
+      {
+        id: 510,
+        course_id: 2,
+        co_id: 8,
+        module_id: 7,
+        title: 'MCO3 Technical Paper: RBAC Security, Backup/Recovery & NoSQL',
+        description:
+          'Configure PostgreSQL RBAC user privileges, execute pg_dump backup & recovery plans, and design a NoSQL/Graph architecture comparison.',
+        category: 'PROJECT',
+        domain_tag: 'C/A/P',
+        max_score: 100,
+        passing_score: 60,
+        weight_percentage: 100.0,
+        due_date: daysFromNow(14),
       },
     ],
     assignment_rubrics: [
@@ -734,18 +888,52 @@ function createInitialDb(): DatabaseState {
       {
         id: 10,
         assignment_id: 504,
-        criterion_title: 'Entity Decomposition',
-        criterion_desc: 'Eliminates repeating groups and transitive dependencies cleanly.',
+        criterion_title: 'SQL Join & Aggregate Query Accuracy',
+        criterion_desc: 'Correct syntax for multi-table JOINs, GROUP BY, and HAVING clauses.',
         max_points: 30,
         weight_pct: 60,
       },
       {
         id: 11,
         assignment_id: 504,
-        criterion_title: 'ERD Notation & Cardinality',
-        criterion_desc: 'Accurate 1:1, 1:N, and M:N junction table notation.',
+        criterion_title: 'Normalization & Anomaly Analysis',
+        criterion_desc: 'Clear 1NF–BCNF decomposition explaining insert/update/delete anomalies.',
         max_points: 20,
         weight_pct: 40,
+      },
+      // Rubrics for Assignment 507 (100 pts)
+      {
+        id: 12,
+        assignment_id: 507,
+        criterion_title: 'Organizational Process Flow & Schema Design',
+        criterion_desc: 'Normalized ERD matching real-world constraints and standards.',
+        max_points: 60,
+        weight_pct: 60,
+      },
+      {
+        id: 13,
+        assignment_id: 507,
+        criterion_title: 'Technical Paper & Oral Presentation',
+        criterion_desc: 'Clear technical defense, documentation, and live SQL demo.',
+        max_points: 40,
+        weight_pct: 40,
+      },
+      // Rubrics for Assignment 510 (100 pts)
+      {
+        id: 14,
+        assignment_id: 510,
+        criterion_title: 'RBAC Roles & Privilege Enforcement',
+        criterion_desc: 'Proper GRANT/REVOKE role permissions and CIA triad controls.',
+        max_points: 40,
+        weight_pct: 40,
+      },
+      {
+        id: 15,
+        assignment_id: 510,
+        criterion_title: 'Backup/Recovery & NoSQL Architecture',
+        criterion_desc: 'Tested backup/restore script and justified NoSQL/Graph data model.',
+        max_points: 60,
+        weight_pct: 60,
       },
     ],
     submissions: [
@@ -824,13 +1012,62 @@ function createInitialDb(): DatabaseState {
         submitted_at: daysAgo(5),
         graded_at: null,
       },
+      // Jane Doe (id 1) - IT 108 Assignment 504 (GRADED, 44/50 = 88%)
+      {
+        id: 905,
+        assignment_id: 504,
+        student_id: 1,
+        graded_by_id: 5,
+        submission_status: 'GRADED',
+        content_url: 'Uploaded SQL script for IT 108 Activity Sheet #1.',
+        raw_score: 44,
+        percentage_score: 88.0,
+        performance_status: 'PASSED',
+        feedback: 'Clean JOIN queries and accurate 3NF/BCNF normalization breakdown.',
+        rubric_scores: [
+          { rubric_id: 10, points_awarded: 27, comment: 'Accurate JOIN and GROUP BY syntax.' },
+          { rubric_id: 11, points_awarded: 17, comment: 'Clear anomaly explanation.' },
+        ],
+        submitted_at: daysAgo(5),
+        graded_at: daysAgo(3),
+      },
+      // Jane Doe (id 1) - IT 108 Assignment 506 (GRADED, 82/100 = 82%)
+      {
+        id: 906,
+        assignment_id: 506,
+        student_id: 1,
+        graded_by_id: 5,
+        submission_status: 'GRADED',
+        content_url: 'Completed IT 108 Midterm Written Exam (CO1).',
+        raw_score: 82,
+        percentage_score: 82.0,
+        performance_status: 'PASSED',
+        feedback: 'Strong command of subqueries and normalization theory.',
+        submitted_at: daysAgo(2),
+        graded_at: daysAgo(1),
+      },
+      // Jane Doe (id 1) - IT 108 Assignment 507 (SUBMITTED - awaiting instructor grading & file view/download!)
+      {
+        id: 907,
+        assignment_id: 507,
+        student_id: 1,
+        graded_by_id: null,
+        submission_status: 'SUBMITTED',
+        content_url: 'Uploaded MCO1 Technical Paper PDF for IT 108.',
+        raw_score: null,
+        percentage_score: null,
+        performance_status: 'PENDING',
+        feedback: null,
+        submitted_at: daysAgo(1),
+        graded_at: null,
+      },
     ],
     submission_attachments: [
       {
         id: 1,
         submission_id: 901,
         file_name: 'academiasync-erd-14tables.pdf',
-        file_url: 'https://storage.academiasync.edu/sub901/erd-v1.pdf',
+        file_url: '/api/v1/submissions/files/seed-erd-14tables.pdf',
         file_type: 'PDF',
         uploaded_at: daysAgo(13),
       },
@@ -838,7 +1075,7 @@ function createInitialDb(): DatabaseState {
         id: 2,
         submission_id: 902,
         file_name: 'rbac-postman-collection-v2.json',
-        file_url: 'https://storage.academiasync.edu/sub902/postman-v2.json',
+        file_url: '/api/v1/submissions/files/seed-rbac-postman.json',
         file_type: 'JSON',
         uploaded_at: daysAgo(4),
       },
@@ -846,9 +1083,25 @@ function createInitialDb(): DatabaseState {
         id: 3,
         submission_id: 904,
         file_name: 'jwt-guard-demo-screenshots.pdf',
-        file_url: 'https://storage.academiasync.edu/sub904/demo.pdf',
+        file_url: '/api/v1/submissions/files/seed-jwt-guard-demo.pdf',
         file_type: 'PDF',
         uploaded_at: daysAgo(5),
+      },
+      {
+        id: 4,
+        submission_id: 905,
+        file_name: 'it108-activity1-sql-joins.sql',
+        file_url: '/api/v1/submissions/files/seed-it108-sql-joins.sql',
+        file_type: 'SQL',
+        uploaded_at: daysAgo(5),
+      },
+      {
+        id: 5,
+        submission_id: 907,
+        file_name: 'it108-mco1-organization-db-model.pdf',
+        file_url: '/api/v1/submissions/files/seed-it108-mco1-paper.pdf',
+        file_type: 'PDF',
+        uploaded_at: daysAgo(1),
       },
     ],
     submission_histories: [
@@ -951,6 +1204,61 @@ function createInitialDb(): DatabaseState {
         remarks: 'Submitted Lab 2 with JWT guard screenshots.',
         recorded_at: daysAgo(5),
       },
+      {
+        id: 10,
+        submission_id: 905,
+        acted_by_id: 1,
+        version_number: 1,
+        status_snapshot: 'SUBMITTED',
+        content_url_snapshot: 'Uploaded SQL script for IT 108 Activity Sheet #1.',
+        score_snapshot: null,
+        remarks: 'Submitted Activity Sheet #1 SQL queries.',
+        recorded_at: daysAgo(5),
+      },
+      {
+        id: 11,
+        submission_id: 905,
+        acted_by_id: 5,
+        version_number: 2,
+        status_snapshot: 'GRADED',
+        content_url_snapshot: 'Uploaded SQL script for IT 108 Activity Sheet #1.',
+        score_snapshot: 44,
+        remarks: 'Graded 44/50 (88%). Clean JOIN and normalization analysis.',
+        recorded_at: daysAgo(3),
+      },
+      {
+        id: 12,
+        submission_id: 906,
+        acted_by_id: 1,
+        version_number: 1,
+        status_snapshot: 'SUBMITTED',
+        content_url_snapshot: 'Completed IT 108 Midterm Written Exam (CO1).',
+        score_snapshot: null,
+        remarks: 'Midterm written examination recorded.',
+        recorded_at: daysAgo(2),
+      },
+      {
+        id: 13,
+        submission_id: 906,
+        acted_by_id: 5,
+        version_number: 2,
+        status_snapshot: 'GRADED',
+        content_url_snapshot: 'Completed IT 108 Midterm Written Exam (CO1).',
+        score_snapshot: 82,
+        remarks: 'Graded 82/100 (82%).',
+        recorded_at: daysAgo(1),
+      },
+      {
+        id: 14,
+        submission_id: 907,
+        acted_by_id: 1,
+        version_number: 1,
+        status_snapshot: 'SUBMITTED',
+        content_url_snapshot: 'Uploaded MCO1 Technical Paper PDF for IT 108.',
+        score_snapshot: null,
+        remarks: 'Uploaded MCO1 technical paper PDF for evaluation.',
+        recorded_at: daysAgo(1),
+      },
     ],
     messages: [
       {
@@ -999,15 +1307,16 @@ function createInitialDb(): DatabaseState {
       profiles: 8,
       refresh_tokens: 1,
       courses: 4,
-      course_modules: 5,
+      course_instructors: 5,
+      course_modules: 7,
       course_announcements: 3,
-      course_outcomes: 7,
+      course_outcomes: 8,
       enrollments: 7,
-      assignments: 505,
-      assignment_rubrics: 11,
-      submissions: 904,
-      submission_attachments: 3,
-      submission_histories: 9,
+      assignments: 510,
+      assignment_rubrics: 15,
+      submissions: 907,
+      submission_attachments: 5,
+      submission_histories: 14,
       messages: 4,
     },
   }
@@ -1059,4 +1368,34 @@ export function getUserFullName(userId: number): string {
   const p = db.profiles.find((x) => x.user_id === userId)
   if (!p) return `User #${userId}`
   return `${p.first_name} ${p.last_name}`.trim()
+}
+
+export function getCourseInstructors(courseId: number) {
+  const db = getDb()
+  const rows = db.course_instructors
+    .filter((ci) => ci.course_id === courseId)
+    .sort((a, b) => (a.is_primary === b.is_primary ? a.id - b.id : a.is_primary ? -1 : 1))
+  return rows.map((ci) => {
+    const u = db.users.find((x) => x.id === ci.instructor_id)
+    const p = db.profiles.find((x) => x.user_id === ci.instructor_id)
+    return {
+      id: ci.id,
+      course_id: ci.course_id,
+      instructor_id: ci.instructor_id,
+      name: getUserFullName(ci.instructor_id),
+      email: u?.email || '',
+      institutional_id: p?.institutional_id || null,
+      title: p?.program_or_title || null,
+      avatar_url: p?.avatar_url || null,
+      is_primary: ci.is_primary,
+      assigned_at: ci.assigned_at,
+    }
+  })
+}
+
+export function isCourseInstructor(courseId: number, userId: number): boolean {
+  const db = getDb()
+  const course = db.courses.find((c) => c.id === courseId)
+  if (course?.instructor_id === userId) return true
+  return db.course_instructors.some((ci) => ci.course_id === courseId && ci.instructor_id === userId)
 }

@@ -1,5 +1,5 @@
 import { defineEventHandler, readBody } from 'h3'
-import { getDb, nextId, getUserFullName } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 import type { EnrollmentStatus } from '~/types'
 
@@ -19,8 +19,8 @@ export default defineEventHandler(async (event) => {
   const student = db.users.find((u) => u.id === student_id && u.role === 'STUDENT')
   if (!student) throw badRequest('Target user must be an active STUDENT.')
 
-  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
-    throw forbidden('Only the assigned faculty-in-charge or an administrator can enroll students in this course.')
+  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(course_id, user.id)) {
+    throw forbidden('Only an assigned faculty-in-charge or an administrator can enroll students in this course.')
   }
 
   const existing = db.enrollments.find((e) => e.student_id === student_id && e.course_id === course_id)

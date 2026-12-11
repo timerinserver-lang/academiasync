@@ -3,6 +3,7 @@ import { useAuthStore } from '~/stores/auth'
 import { useCoursesStore } from '~/stores/courses'
 import { useSubmissionsStore } from '~/stores/submissions'
 import { useMessagesStore } from '~/stores/messages'
+import type { Course } from '~/types'
 
 definePageMeta({ middleware: ['auth'] })
 
@@ -11,6 +12,7 @@ const coursesStore = useCoursesStore()
 const subStore = useSubmissionsStore()
 const msgStore = useMessagesStore()
 const { request } = useApi()
+const assignTarget = ref<Course | null>(null)
 
 interface UpcomingItem {
   id: number
@@ -50,7 +52,13 @@ onMounted(async () => {
 
 const myCourses = computed(() => {
   if (auth.isStudent) return coursesStore.enrolledCourses
-  if (auth.isInstructor) return coursesStore.courses.filter((c) => c.instructor_id === auth.user?.id)
+  if (auth.isInstructor) {
+    return coursesStore.courses.filter(
+      (c) =>
+        c.instructor_id === auth.user?.id ||
+        c.instructors?.some((i) => i.instructor_id === auth.user?.id)
+    )
+  }
   return coursesStore.courses
 })
 
@@ -177,9 +185,73 @@ function urgencyBadge(dueIso: string) {
             </EmptyState>
 
             <div v-else class="courses-2col">
-              <CourseCard v-for="c in myCourses" :key="c.id" :course="c" />
+              <CourseCard
+                v-for="c in myCourses"
+                :key="c.id"
+                :course="c"
+                :show-assign-action="auth.isAdmin"
+                @assign-instructors="assignTarget = $event"
+              />
             </div>
           </div>
+
+          <!-- Admin Governance Table: All Courses & Assigned Instructors (M:N) -->
+          <div v-if="auth.isAdmin && coursesStore.courses.length" class="card">
+            <div class="card-header">
+              <div>
+                <h3>All Courses & Assigned Instructors</h3>
+                <p class="text-xs text-muted mt-1">Assign primary faculty-in-charge and co-instructors across courses.</p>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <NuxtLink to="/admin/users" class="btn btn-outline btn-sm">Assign by Instructor</NuxtLink>
+                <NuxtLink to="/courses" class="btn btn-outline btn-sm">Open Catalogue</NuxtLink>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th class="cell-nowrap">Course</th>
+                    <th>Assigned Instructors</th>
+                    <th class="cell-nowrap">Enrolled</th>
+                    <th class="cell-nowrap">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="c in coursesStore.courses" :key="c.id">
+                    <td>
+                      <NuxtLink :to="`/courses/${c.id}`" class="fw-700">{{ c.course_code }}</NuxtLink>
+                      <div class="text-xs text-muted">{{ c.title }}</div>
+                    </td>
+                    <td>
+                      <div class="flex flex-wrap gap-2">
+                        <span
+                          v-for="ins in (c.instructors?.length ? c.instructors : [{ instructor_id: c.instructor_id, name: c.instructor_name || 'Unassigned', is_primary: true }])"
+                          :key="ins.instructor_id"
+                          class="badge"
+                          :class="ins.is_primary ? 'badge-brand' : 'badge-accent'"
+                        >
+                          {{ ins.name }}{{ ins.is_primary ? ' (Primary)' : '' }}
+                        </span>
+                      </div>
+                    </td>
+                    <td class="text-sm cell-nowrap">{{ c.enrolled_count || 0 }} students</td>
+                    <td class="cell-nowrap">
+                      <button type="button" class="btn btn-primary btn-sm" @click="assignTarget = c">
+                        Assign Instructors
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <AssignInstructorsModal
+            :open="Boolean(assignTarget)"
+            :course="assignTarget"
+            @close="assignTarget = null"
+          />
 
           <!-- Student Live CO Attainment Preview -->
           <div v-if="auth.isStudent && coursesStore.coAttainment" class="card">

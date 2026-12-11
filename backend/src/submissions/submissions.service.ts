@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { fullNameOf } from '../common/mappers';
+import { toUploadedFileMeta } from './multer.config';
 
 @Injectable()
 export class SubmissionsService {
@@ -60,12 +61,57 @@ export class SubmissionsService {
     };
   }
 
+  private normalizeAttachments(dto: any, files?: Express.Multer.File[]) {
+    let rawAttachments: any[] = [];
+    if (Array.isArray(dto?.attachments)) {
+      rawAttachments = dto.attachments;
+    } else if (typeof dto?.attachments === 'string' && dto.attachments.trim()) {
+      try {
+        const parsed = JSON.parse(dto.attachments);
+        if (Array.isArray(parsed)) rawAttachments = parsed;
+      } catch {
+        // ignore invalid json
+      }
+    }
+
+    const fromDto = rawAttachments
+      .filter((att: any) => (att.fileName || att.file_name) && (att.fileUrl || att.file_url))
+      .map((att: any) => ({
+        fileName: String(att.fileName || att.file_name).trim(),
+        fileUrl: String(att.fileUrl || att.file_url).trim(),
+        fileType: String(att.fileType || att.file_type || 'FILE')
+          .trim()
+          .toUpperCase()
+          .slice(0, 60),
+      }));
+
+    const fromMulter = (files || []).map((f) => {
+      const meta = toUploadedFileMeta(f);
+      return {
+        fileName: meta.file_name,
+        fileUrl: meta.file_url,
+        fileType: meta.file_type,
+      };
+    });
+
+    return [...fromDto, ...fromMulter];
+  }
+
   async listMine(actor: any) {
     const where: any =
       actor.role === 'STUDENT'
         ? { studentId: actor.sub }
         : actor.role === 'INSTRUCTOR'
-          ? { assignment: { course: { instructorId: actor.sub } } }
+          ? {
+              assignment: {
+                course: {
+                  OR: [
+                    { instructorId: actor.sub },
+                    { instructors: { some: { instructorId: actor.sub } } },
+                  ],
+                },
+              },
+            }
           : {};
     const rows = await this.prisma.submission.findMany({
       where,
@@ -83,10 +129,13 @@ export class SubmissionsService {
   async listForAssignment(assignmentId: number, actor: any) {
     const a = await this.prisma.assignment.findUnique({
       where: { id: assignmentId },
-      include: { course: true },
+      include: { course: { include: { instructors: true } } },
     });
     if (!a) throw new NotFoundException('Assignment not found.');
-    if (actor.role === 'INSTRUCTOR' && a.course.instructorId !== actor.sub) {
+    const isAssigned =
+      a.course.instructorId === actor.sub ||
+      a.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException('You can only view submissions for courses you teach.');
     }
     const rows = await this.prisma.submission.findMany({
@@ -106,7 +155,12 @@ export class SubmissionsService {
     return rows.map((s) => this.mapSubmission(s));
   }
 
-  async submit(assignmentId: number, dto: any, actor: any) {
+  async submit(
+    assignmentId: number,
+    dto: any,
+    actor: any,
+    files?: Express.Multer.File[],
+  ) {
     const a = await this.prisma.assignment.findUnique({ where: { id: assignmentId } });
     if (!a) throw new NotFoundException('Assignment not found.');
 
@@ -120,14 +174,19 @@ export class SubmissionsService {
     });
     if (existing) throw new ConflictException('Already submitted. Use resubmission if returned.');
 
-    const contentUrl = String(dto.contentUrl || dto.content_url || '').trim();
-    if (contentUrl.length < 10) {
-      throw new BadRequestException('Submission content or URL must be at least 10 characters.');
+    const attachments = this.normalizeAttachments(dto, files);
+    let contentUrl = String(dto?.contentUrl || dto?.content_url || '').trim();
+    if (!contentUrl && attachments.length > 0) {
+      contentUrl = `Uploaded submission: ${attachments.map((att) => att.fileName).join(', ')}`;
+    }
+    if (attachments.length === 0 && contentUrl.length < 5) {
+      throw new BadRequestException(
+        'Please upload at least one submission file or provide a written response / repository URL (min 5 characters).',
+      );
     }
 
     const now = new Date();
     const status = now > a.dueDate ? 'LATE' : 'SUBMITTED';
-    const rawAttachments = Array.isArray(dto.attachments) ? dto.attachments : [];
 
     const created = await this.prisma.submission.create({
       data: {
@@ -138,13 +197,7 @@ export class SubmissionsService {
         performanceStatus: 'PENDING',
         submittedAt: now,
         attachments: {
-          create: rawAttachments
-            .filter((att: any) => (att.fileName || att.file_name) && (att.fileUrl || att.file_url))
-            .map((att: any) => ({
-              fileName: String(att.fileName || att.file_name).trim(),
-              fileUrl: String(att.fileUrl || att.file_url).trim(),
-              fileType: att.fileType || att.file_type || 'URL',
-            })),
+          create: attachments,
         },
         histories: {
           create: {
@@ -152,7 +205,7 @@ export class SubmissionsService {
             versionNumber: 1,
             statusSnapshot: status,
             contentUrlSnapshot: contentUrl,
-            remarks: dto.remarks || 'Initial coursework submission.',
+            remarks: dto?.remarks || 'Initial coursework submission.',
           },
         },
       },
@@ -167,51 +220,62 @@ export class SubmissionsService {
     return this.mapSubmission(created);
   }
 
-  async resubmit(assignmentId: number, dto: any, actor: any) {
+  async resubmit(
+    assignmentId: number,
+    dto: any,
+    actor: any,
+    files?: Express.Multer.File[],
+  ) {
     const a = await this.prisma.assignment.findUnique({ where: { id: assignmentId } });
     if (!a) throw new NotFoundException('Assignment not found.');
 
     const sub = await this.prisma.submission.findUnique({
       where: { assignmentId_studentId: { assignmentId, studentId: actor.sub } },
-      include: { histories: true },
+      include: { histories: true, attachments: true },
     });
     if (!sub) throw new NotFoundException('No existing submission found.');
     if (sub.submissionStatus === 'GRADED') {
       throw new ForbiddenException('Graded submissions cannot be overwritten.');
     }
 
-    const contentUrl = String(dto.contentUrl || dto.content_url || '').trim();
-    if (contentUrl.length < 10) {
-      throw new BadRequestException('Submission content or URL must be at least 10 characters.');
+    const attachments = this.normalizeAttachments(dto, files);
+    const hasAttachmentPayload =
+      dto?.attachments !== undefined || (files && files.length > 0);
+    let contentUrl = String(dto?.contentUrl || dto?.content_url || '').trim();
+    if (!contentUrl && attachments.length > 0) {
+      contentUrl = `Uploaded submission: ${attachments.map((att) => att.fileName).join(', ')}`;
+    }
+    if (!hasAttachmentPayload && sub.attachments.length === 0 && contentUrl.length < 5) {
+      throw new BadRequestException(
+        'Please upload at least one submission file or provide a written response / repository URL (min 5 characters).',
+      );
     }
 
     const now = new Date();
     const status = now > a.dueDate ? 'LATE' : 'SUBMITTED';
-    const rawAttachments = Array.isArray(dto.attachments) ? dto.attachments : [];
 
     const updated = await this.prisma.submission.update({
       where: { id: sub.id },
       data: {
-        contentUrl,
+        contentUrl: contentUrl || sub.contentUrl,
         submissionStatus: status,
         submittedAt: now,
-        attachments: {
-          create: rawAttachments
-            .filter((att: any) => (att.fileName || att.file_name) && (att.fileUrl || att.file_url))
-            .map((att: any) => ({
-              fileName: String(att.fileName || att.file_name).trim(),
-              fileUrl: String(att.fileUrl || att.file_url).trim(),
-              fileType: att.fileType || att.file_type || 'URL',
-            })),
-        },
+        ...(hasAttachmentPayload
+          ? {
+              attachments: {
+                deleteMany: {},
+                create: attachments,
+              },
+            }
+          : {}),
         histories: {
           create: {
             actedById: actor.sub,
             versionNumber: sub.histories.length + 1,
             statusSnapshot: status,
-            contentUrlSnapshot: contentUrl,
+            contentUrlSnapshot: contentUrl || sub.contentUrl,
             scoreSnapshot: sub.rawScore,
-            remarks: dto.remarks || 'Revised resubmission.',
+            remarks: dto?.remarks || 'Revised resubmission.',
           },
         },
       },
@@ -230,7 +294,7 @@ export class SubmissionsService {
     const sub = await this.prisma.submission.findUnique({
       where: { id },
       include: {
-        assignment: { include: { course: true } },
+        assignment: { include: { course: { include: { instructors: true } } } },
         attachments: true,
         histories: {
           include: { actedBy: { include: { profile: true } } },
@@ -242,7 +306,10 @@ export class SubmissionsService {
     if (actor.role === 'STUDENT' && sub.studentId !== actor.sub) {
       throw new ForbiddenException('You can only view your own submission history.');
     }
-    if (actor.role === 'INSTRUCTOR' && sub.assignment.course.instructorId !== actor.sub) {
+    const isAssigned =
+      sub.assignment.course.instructorId === actor.sub ||
+      sub.assignment.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException('You can only view histories for your assigned courses.');
     }
     return {
@@ -273,13 +340,18 @@ export class SubmissionsService {
     const sub = await this.prisma.submission.findUnique({
       where: { id },
       include: {
-        assignment: { include: { course: true, rubrics: true } },
+        assignment: {
+          include: { course: { include: { instructors: true } }, rubrics: true },
+        },
         histories: true,
       },
     });
     if (!sub) throw new NotFoundException('Submission not found.');
-    if (actor.role === 'INSTRUCTOR' && sub.assignment.course.instructorId !== actor.sub) {
-      throw new ForbiddenException('Only the assigned course instructor or an administrator can grade.');
+    const isAssigned =
+      sub.assignment.course.instructorId === actor.sub ||
+      sub.assignment.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
+      throw new ForbiddenException('Only an assigned course instructor or an administrator can grade.');
     }
 
     const action = String(dto.submissionStatus || dto.submission_status || 'GRADED').toUpperCase();

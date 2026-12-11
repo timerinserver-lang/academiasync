@@ -4,10 +4,21 @@ import type { Course } from '~/types'
 const props = defineProps<{
   course: Course
   showEnrollAction?: boolean
+  showAssignAction?: boolean
   enrolling?: boolean
 }>()
 
-const emit = defineEmits<{ enroll: [courseId: number] }>()
+const emit = defineEmits<{
+  enroll: [courseId: number]
+  assignInstructors: [course: Course]
+}>()
+
+const instructorDisplay = computed(() => {
+  if (props.course.instructors?.length) {
+    return props.course.instructors.map((i) => i.name).join(', ')
+  }
+  return props.course.instructor_name || 'Unassigned'
+})
 
 const canRequestEnroll = computed(() => {
   const s = props.course.enrollment_status
@@ -34,6 +45,12 @@ const bannerStyle = computed(() => ({
 }))
 
 const avatarFailed = ref(false)
+watch(
+  () => props.course.instructor_avatar,
+  () => {
+    avatarFailed.value = false
+  }
+)
 </script>
 
 <template>
@@ -50,7 +67,7 @@ const avatarFailed = ref(false)
       </NuxtLink>
 
       <p class="gc-instructor-name">
-        {{ course.instructor_name }}
+        {{ instructorDisplay }}
       </p>
 
       <!-- Overlapping Circular Instructor Avatar (Google Classroom signature!) -->
@@ -116,6 +133,14 @@ const avatarFailed = ref(false)
         <NuxtLink :to="`/courses/${course.id}`" class="btn btn-outline btn-sm">
           Open Course
         </NuxtLink>
+        <button
+          v-if="showAssignAction"
+          type="button"
+          class="btn btn-accent btn-sm"
+          @click="emit('assignInstructors', course)"
+        >
+          Manage Instructors ({{ course.instructors?.length || 1 }})
+        </button>
         <button
           v-if="canRequestEnroll"
           type="button"

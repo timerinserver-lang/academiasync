@@ -25,6 +25,29 @@ export default defineEventHandler(async (event) => {
     throw conflict('Email is already registered.')
   }
 
+  const rawCourseIds = Array.isArray(body?.course_ids)
+    ? body.course_ids
+    : Array.isArray(body?.courseIds)
+      ? body.courseIds
+      : []
+  const courseIds: number[] =
+    role === 'INSTRUCTOR'
+      ? [...new Set<number>(rawCourseIds.map(Number).filter((id: number) => Number.isInteger(id) && id > 0))]
+      : []
+
+  const rawPrimaryIds = Array.isArray(body?.primary_course_ids)
+    ? body.primary_course_ids
+    : Array.isArray(body?.primaryCourseIds)
+      ? body.primaryCourseIds
+      : []
+  const primarySet = new Set<number>(rawPrimaryIds.map(Number))
+
+  for (const cid of courseIds) {
+    if (!db.courses.some((c) => c.id === cid)) {
+      throw badRequest(`Course #${cid} does not exist.`)
+    }
+  }
+
   const now = new Date().toISOString()
   const userId = nextId('users')
   db.users.push({
@@ -47,5 +70,50 @@ export default defineEventHandler(async (event) => {
     contact_number: body?.contact_number ? String(body.contact_number).trim() : null,
   })
 
-  return formatUser(userId)
+  if (role === 'INSTRUCTOR' && courseIds.length > 0) {
+    for (const cid of courseIds) {
+      const course = db.courses.find((c) => c.id === cid)!
+      const courseLinks = db.course_instructors.filter((ci) => ci.course_id === cid)
+      const wantsPrimary = primarySet.has(cid) || courseLinks.length === 0
+
+      if (wantsPrimary) {
+        courseLinks.forEach((ci) => {
+          ci.is_primary = false
+        })
+        course.instructor_id = userId
+        course.updated_at = now
+      }
+
+      db.course_instructors.push({
+        id: nextId('course_instructors'),
+        course_id: cid,
+        instructor_id: userId,
+        is_primary: wantsPrimary,
+        assigned_at: now,
+      })
+    }
+  }
+
+  const user = formatUser(userId)!
+  if (role !== 'INSTRUCTOR') {
+    return user
+  }
+
+  const links = db.course_instructors.filter((ci) => ci.instructor_id === userId)
+  const assigned_courses = db.courses
+    .filter((c) => c.instructor_id === userId || links.some((ci) => ci.course_id === c.id))
+    .map((c) => {
+      const link = links.find((ci) => ci.course_id === c.id)
+      return {
+        course_id: c.id,
+        course_code: c.course_code,
+        title: c.title,
+        is_primary: link ? link.is_primary : c.instructor_id === userId,
+      }
+    })
+
+  return {
+    ...user,
+    assigned_courses,
+  }
 })

@@ -1,4 +1,9 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { mapUser } from '../common/mappers';
@@ -14,10 +19,157 @@ export class UsersService {
     }
     const users = await this.prisma.user.findMany({
       where,
-      include: { profile: true },
+      include: {
+        profile: true,
+        taughtCourses: { select: { id: true, courseCode: true, title: true } },
+        courseAssignments: {
+          include: { course: { select: { id: true, courseCode: true, title: true } } },
+        },
+      },
       orderBy: { id: 'asc' },
     });
-    return users.map(mapUser);
+    return users.map((u) => {
+      const mapped = mapUser(u)!;
+      if (u.role !== 'INSTRUCTOR') return mapped;
+      const byCourseId = new Map<
+        number,
+        { course_id: number; course_code: string; title: string; is_primary: boolean }
+      >();
+      for (const c of u.taughtCourses) {
+        byCourseId.set(c.id, {
+          course_id: c.id,
+          course_code: c.courseCode,
+          title: c.title,
+          is_primary: true,
+        });
+      }
+      for (const ci of u.courseAssignments) {
+        byCourseId.set(ci.course.id, {
+          course_id: ci.course.id,
+          course_code: ci.course.courseCode,
+          title: ci.course.title,
+          is_primary: ci.isPrimary || byCourseId.get(ci.course.id)?.is_primary || false,
+        });
+      }
+      return {
+        ...mapped,
+        assigned_courses: Array.from(byCourseId.values()).sort((a, b) => a.course_id - b.course_id),
+      };
+    });
+  }
+
+  async syncInstructorCourses(userId: number, dto: any) {
+    const instructor = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!instructor || instructor.role !== 'INSTRUCTOR' || !instructor.isActive) {
+      throw new NotFoundException('Active instructor not found.');
+    }
+
+    const rawCourseIds = Array.isArray(dto.course_ids)
+      ? dto.course_ids
+      : Array.isArray(dto.courseIds)
+        ? dto.courseIds
+        : [];
+    const courseIds: number[] = [
+      ...new Set<number>(rawCourseIds.map((id: any) => Number(id)).filter((id: number) => id > 0)),
+    ];
+    const rawPrimaryIds = Array.isArray(dto.primary_course_ids)
+      ? dto.primary_course_ids
+      : Array.isArray(dto.primaryCourseIds)
+        ? dto.primaryCourseIds
+        : [];
+    const primarySet = new Set<number>(rawPrimaryIds.map((id: any) => Number(id)));
+
+    if (courseIds.length > 0) {
+      const found = await this.prisma.course.findMany({
+        where: { id: { in: courseIds } },
+        select: { id: true },
+      });
+      if (found.length !== courseIds.length) {
+        throw new BadRequestException('One or more selected courses do not exist.');
+      }
+    }
+
+    const currentlyAssigned = await this.prisma.course.findMany({
+      where: {
+        OR: [{ instructorId: userId }, { instructors: { some: { instructorId: userId } } }],
+      },
+      include: { instructors: true },
+    });
+
+    for (const course of currentlyAssigned) {
+      if (!courseIds.includes(course.id)) {
+        const otherLinks = course.instructors.filter((ci) => ci.instructorId !== userId);
+        if (otherLinks.length === 0) {
+          throw new BadRequestException(
+            `Cannot unassign from ${course.courseCode} because every course must have at least one instructor. Assign a replacement instructor first.`,
+          );
+        }
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const course of currentlyAssigned) {
+        if (!courseIds.includes(course.id)) {
+          await tx.courseInstructor.deleteMany({
+            where: { courseId: course.id, instructorId: userId },
+          });
+          if (course.instructorId === userId) {
+            const nextPrimary = course.instructors.find((ci) => ci.instructorId !== userId);
+            if (nextPrimary) {
+              await tx.courseInstructor.update({
+                where: { id: nextPrimary.id },
+                data: { isPrimary: true },
+              });
+              await tx.course.update({
+                where: { id: course.id },
+                data: { instructorId: nextPrimary.instructorId },
+              });
+            }
+          }
+        }
+      }
+
+      for (const cid of courseIds) {
+        const links = await tx.courseInstructor.findMany({ where: { courseId: cid } });
+        const existing = links.find((ci) => ci.instructorId === userId);
+        const wantsPrimary = primarySet.has(cid) || links.length === 0;
+
+        if (wantsPrimary) {
+          await tx.courseInstructor.updateMany({
+            where: { courseId: cid },
+            data: { isPrimary: false },
+          });
+          await tx.course.update({ where: { id: cid }, data: { instructorId: userId } });
+        }
+
+        if (!existing) {
+          await tx.courseInstructor.create({
+            data: { courseId: cid, instructorId: userId, isPrimary: wantsPrimary },
+          });
+        } else if (wantsPrimary) {
+          await tx.courseInstructor.update({
+            where: { id: existing.id },
+            data: { isPrimary: true },
+          });
+        }
+      }
+    });
+
+    const updatedLinks = await this.prisma.courseInstructor.findMany({
+      where: { instructorId: userId },
+      include: { course: { select: { id: true, courseCode: true, title: true } } },
+      orderBy: { courseId: 'asc' },
+    });
+
+    return {
+      instructor_id: userId,
+      assigned_courses: updatedLinks.map((ci) => ({
+        course_id: ci.course.id,
+        course_code: ci.course.courseCode,
+        title: ci.course.title,
+        is_primary: ci.isPrimary,
+      })),
+    };
   }
 
   async create(dto: any) {
@@ -45,6 +197,18 @@ export class UsersService {
       },
       include: { profile: true },
     });
+    const rawCourseIds = Array.isArray(dto.course_ids)
+      ? dto.course_ids
+      : Array.isArray(dto.courseIds)
+        ? dto.courseIds
+        : [];
+    if (created.role === 'INSTRUCTOR' && rawCourseIds.length > 0) {
+      const syncResult = await this.syncInstructorCourses(created.id, dto);
+      return {
+        ...mapUser(created),
+        assigned_courses: syncResult.assigned_courses,
+      };
+    }
     return mapUser(created);
   }
 

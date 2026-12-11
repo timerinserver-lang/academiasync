@@ -23,5 +23,20 @@ export default defineEventHandler((event) => {
     list = list.filter((u) => u.role === roleFilter)
   }
 
-  return list
+  return list.map((u) => {
+    if (u.role !== 'INSTRUCTOR') return u
+    const links = db.course_instructors.filter((ci) => ci.instructor_id === u.id)
+    const assignedCourses = db.courses
+      .filter((c) => c.instructor_id === u.id || links.some((ci) => ci.course_id === c.id))
+      .map((c) => {
+        const link = links.find((ci) => ci.course_id === c.id)
+        return {
+          course_id: c.id,
+          course_code: c.course_code,
+          title: c.title,
+          is_primary: link ? link.is_primary : c.instructor_id === u.id,
+        }
+      })
+    return { ...u, assigned_courses: assignedCourses }
+  })
 })

@@ -9,3 +9,9 @@ dist
 .env
 .env.*
 !.env.example
+
+.vercel
+.env*
+
+uploads/
+.uploads/

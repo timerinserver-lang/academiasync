@@ -8,12 +8,12 @@ definePageMeta({ middleware: ['auth'] })
 const auth = useAuthStore()
 const msgStore = useMessagesStore()
 const coursesStore = useCoursesStore()
+const toast = useToast()
 
 const activeBox = ref<'inbox' | 'sent'>('inbox')
 const showCompose = ref(false)
 const sending = ref(false)
 const composeErr = ref<string[]>([])
-const successMsg = ref('')
 
 const form = reactive({
   recipient_id: 0,
@@ -21,6 +21,15 @@ const form = reactive({
   subject: '',
   body: '',
 })
+
+function openReply(m: any) {
+  composeErr.value = []
+  form.recipient_id = m.sender_id
+  form.course_id = m.course_id || ''
+  form.subject = m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`
+  form.body = ''
+  showCompose.value = true
+}
 
 onMounted(async () => {
   await Promise.all([
@@ -68,7 +77,7 @@ async function handleSend() {
     form.body = ''
     form.course_id = ''
     showCompose.value = false
-    successMsg.value = 'Message sent successfully.'
+    toast.success('Message sent successfully!')
     activeBox.value = 'sent'
   } catch (err) {
     composeErr.value = extractApiError(err)
@@ -93,8 +102,6 @@ async function handleSend() {
         </button>
       </div>
     </section>
-
-    <AlertBanner v-if="successMsg" type="success" :messages="successMsg" />
 
     <div class="tabs-bar">
       <button
@@ -149,7 +156,17 @@ async function handleSend() {
               To: <strong>{{ m.recipient_name }}</strong> ({{ m.recipient_role }})
             </template>
           </span>
-          <span v-if="m.is_read && activeBox === 'inbox'">Read</span>
+          <div class="flex items-center gap-2">
+            <span v-if="m.is_read && activeBox === 'inbox'">Read</span>
+            <button
+              v-if="activeBox === 'inbox'"
+              type="button"
+              class="btn btn-outline btn-sm"
+              @click.stop="openReply(m)"
+            >
+              Reply
+            </button>
+          </div>
         </div>
       </article>
     </div>

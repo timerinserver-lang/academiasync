@@ -31,6 +31,9 @@ const map: Record<string, { cls: string; text: string }> = {
   ACTIVITY: { cls: 'badge-info', text: 'Activity' },
   LABORATORY: { cls: 'badge-accent', text: 'Laboratory' },
   PROJECT: { cls: 'badge-brand', text: 'Project' },
+  EXAM: { cls: 'badge-danger', text: 'Exam' },
+  PRESENTATION: { cls: 'badge-warning', text: 'Presentation' },
+  WITHDRAWN: { cls: 'badge-slate', text: 'Withdrawn' },
 
   ADMIN: { cls: 'badge-purple', text: 'Admin' },
   INSTRUCTOR: { cls: 'badge-brand', text: 'Instructor' },

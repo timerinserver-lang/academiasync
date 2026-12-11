@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, getCourseInstructors } from '~/server/utils/db'
 import { requireAuth, notFound } from '~/server/utils/auth'
 import type { CourseRosterStudent, RosterStudentStatus } from '~/types'
 
@@ -58,6 +58,9 @@ export default defineEventHandler((event) => {
         co_code: co?.co_code,
         co_description: co?.description,
         co_target_pct: co?.target_pct,
+        final_weight_pct: co?.weight_pct
+          ? Number(((co.weight_pct * a.weight_percentage) / 100).toFixed(2))
+          : null,
         module_title: mod?.title || null,
         rubrics,
         my_submission: mySub
@@ -126,6 +129,7 @@ export default defineEventHandler((event) => {
     instructor_name: getUserFullName(course.instructor_id),
     instructor_title: instructorProfile?.program_or_title || null,
     instructor_avatar: instructorProfile?.avatar_url || null,
+    instructors: getCourseInstructors(course.id),
     enrollment_status:
       user.role === 'STUDENT'
         ? myEnrollment

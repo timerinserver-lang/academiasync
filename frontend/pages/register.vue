@@ -15,7 +15,7 @@ const form = reactive({
   email: '',
   institutional_id: '',
   department: 'CCIS',
-  program_or_title: 'BSIT - AIEM1',
+  program_or_title: '',
   password: '',
   confirm_password: '',
 })
@@ -106,7 +106,7 @@ async function onSubmit() {
           v-model="form.program_or_title"
           name="program_or_title"
           label="Program & Section"
-          placeholder="BSIT - AIEM1"
+          placeholder="e.g. BSIT - 3A"
         />
       </div>
 

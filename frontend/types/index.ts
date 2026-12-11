@@ -4,9 +4,16 @@ export type Role = 'ADMIN' | 'INSTRUCTOR' | 'STUDENT'
 export type EnrollmentStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'DROPPED' | 'WITHDRAWN'
 export type RosterStudentStatus = 'APPROVED' | 'PENDING' | 'REJECTED' | 'DROPPED' | 'WITHDRAWN' | 'UNENROLLED'
 export type FinalGradeStatus = 'INC' | 'GRADED'
-export type AssignmentCategory = 'QUIZ' | 'ACTIVITY' | 'LABORATORY' | 'PROJECT'
+export type AssignmentCategory = 'QUIZ' | 'ACTIVITY' | 'LABORATORY' | 'PROJECT' | 'EXAM' | 'PRESENTATION'
 export type SubmissionStatus = 'NOT_SUBMITTED' | 'SUBMITTED' | 'LATE' | 'RETURNED' | 'GRADED'
 export type PerformanceStatus = 'PENDING' | 'PASSED' | 'NEEDS_IMPROVEMENT'
+
+export interface AssignedCourseSummary {
+  course_id: number
+  course_code: string
+  title: string
+  is_primary: boolean
+}
 
 // 1. users
 export interface User {
@@ -17,6 +24,7 @@ export interface User {
   created_at: string
   updated_at: string
   profile: Profile
+  assigned_courses?: AssignedCourseSummary[]
 }
 
 // 2. profiles
@@ -42,6 +50,20 @@ export interface RefreshToken {
   created_at: string
 }
 
+// Bridging entity: course_instructors (M:N COURSES <-> INSTRUCTORS)
+export interface CourseInstructorItem {
+  id: number
+  course_id: number
+  instructor_id: number
+  name: string
+  email: string
+  institutional_id: string | null
+  title: string | null
+  avatar_url: string | null
+  is_primary: boolean
+  assigned_at: string
+}
+
 // 4. courses
 export interface Course {
   id: number
@@ -52,6 +74,7 @@ export interface Course {
   instructor_name?: string
   instructor_title?: string | null
   instructor_avatar?: string | null
+  instructors?: CourseInstructorItem[]
   created_at: string
   updated_at: string
   assignment_count?: number
@@ -98,6 +121,9 @@ export interface CourseOutcome {
   co_code: string
   description: string
   target_pct: number
+  weight_pct?: number | null
+  po_mapping?: string | null
+  domain_tag?: string | null
   assignment_count?: number
 }
 
@@ -147,9 +173,11 @@ export interface Assignment {
   title: string
   description: string | null
   category: AssignmentCategory
+  domain_tag?: string | null
   max_score: number
   passing_score: number
   weight_percentage: number
+  final_weight_pct?: number | null
   due_date: string
   course_code?: string
   course_title?: string
@@ -258,6 +286,9 @@ export interface COAttainmentItem {
   co_id: number
   co_code: string
   description: string
+  co_weight_pct?: number
+  po_mapping?: string | null
+  domain_tag?: string
   points_earned: number
   points_possible: number
   co_score_pct: number | null
@@ -270,12 +301,26 @@ export interface COAttainmentItem {
     title: string
     category: AssignmentCategory
     weight_percentage: number
+    final_weight_pct?: number
+    domain_tag?: string | null
     raw_score: number | null
     max_score: number
     percentage_score: number | null
     submission_status: SubmissionStatus
     performance_status: PerformanceStatus
   }[]
+}
+
+export interface CsuGradingSummary {
+  weighted_average_pct: number | null
+  disposition: 'PASS' | 'INTERVENTION_KEEP_AVG' | 'INTERVENTION_MAX_3_0' | 'FAILED_5_0' | 'NO_DATA'
+  disposition_label: string
+  disposition_detail: string
+  numerical_grade: string | null
+  letter_grade: string | null
+  descriptive_rating: string | null
+  max_grade_after_intervention: string | null
+  attained_ratio_pct: number
 }
 
 export interface StudentCOAttainment {
@@ -287,6 +332,7 @@ export interface StudentCOAttainment {
   overall_attainment_pct: number | null
   attained_count: number
   total_outcomes: number
+  csu_grading?: CsuGradingSummary
   outcomes: COAttainmentItem[]
 }
 

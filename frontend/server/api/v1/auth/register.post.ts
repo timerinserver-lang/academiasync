@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
   const password = String(body?.password || '')
   const institutional_id = body?.institutional_id ? String(body.institutional_id).trim() : null
   const department = body?.department ? String(body.department).trim() : 'CCIS'
-  const program_or_title = body?.program_or_title ? String(body.program_or_title).trim() : 'BSIT - AIEM1'
+  const program_or_title = body?.program_or_title ? String(body.program_or_title).trim() : null
 
   const errors: string[] = []
   if (first_name.length < 2) errors.push('First name must be at least 2 characters.')

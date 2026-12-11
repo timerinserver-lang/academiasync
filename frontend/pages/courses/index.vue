@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { useAuthStore } from '~/stores/auth'
 import { useCoursesStore } from '~/stores/courses'
+import type { Course, User } from '~/types'
 
 definePageMeta({ middleware: ['auth'] })
 
 const auth = useAuthStore()
 const coursesStore = useCoursesStore()
+const { request } = useApi()
 
 const showCreateModal = ref(false)
+const assignTarget = ref<Course | null>(null)
+const instructorsList = ref<User[]>([])
 const enrollingId = ref<number | null>(null)
 const feedbackMsg = ref('')
 const feedbackErr = ref<string[]>([])
@@ -16,12 +20,20 @@ const newCourse = reactive({
   course_code: '',
   title: '',
   description: '',
+  instructor_id: 0,
+  co_instructor_ids: [] as number[],
 })
 const createErrors = ref<string[]>([])
 const creating = ref(false)
 
-onMounted(() => {
-  coursesStore.fetchCourses()
+onMounted(async () => {
+  await coursesStore.fetchCourses()
+  if (auth.isAdmin) {
+    instructorsList.value = await request<User[]>('/users', { query: { role: 'INSTRUCTOR' } }).catch(() => [])
+    if (instructorsList.value.length) {
+      newCourse.instructor_id = instructorsList.value[0].id
+    }
+  }
 })
 
 async function handleEnroll(courseId: number) {
@@ -46,14 +58,20 @@ async function handleCreateCourse() {
   }
   creating.value = true
   try {
+    const selectedIds = auth.isAdmin
+      ? [...new Set([newCourse.instructor_id, ...newCourse.co_instructor_ids].filter((id) => id > 0))]
+      : []
     await coursesStore.createCourse({
       course_code: newCourse.course_code,
       title: newCourse.title,
       description: newCourse.description || undefined,
+      ...(auth.isAdmin && newCourse.instructor_id ? { instructor_id: newCourse.instructor_id } : {}),
+      ...(auth.isAdmin && selectedIds.length ? { instructor_ids: selectedIds } : {}),
     })
     newCourse.course_code = ''
     newCourse.title = ''
     newCourse.description = ''
+    newCourse.co_instructor_ids = []
     showCreateModal.value = false
     feedbackMsg.value = 'New course created successfully.'
   } catch (err) {
@@ -83,12 +101,14 @@ const statusOptions = [
             {{
               auth.isStudent
                 ? 'Explore courses, track your enrollment status, and request faculty-supervised enrollment.'
-                : 'Create and manage courses, modules, Course Outcomes (COs), and student rosters.'
+                : auth.isAdmin
+                  ? 'Create courses, assign primary & co-instructors, and govern system-wide academic offerings.'
+                  : 'Manage your assigned courses, modules, Course Outcomes (COs), rubrics, and student rosters.'
             }}
           </p>
         </div>
         <button
-          v-if="auth.isInstructor || auth.isAdmin"
+          v-if="auth.isAdmin"
           type="button"
           class="btn btn-hero"
           @click="showCreateModal = true"
@@ -150,11 +170,19 @@ const statusOptions = [
           :key="c.id"
           :course="c"
           :show-enroll-action="auth.isStudent"
+          :show-assign-action="auth.isAdmin"
           :enrolling="enrollingId === c.id"
           @enroll="handleEnroll"
+          @assign-instructors="assignTarget = $event"
         />
       </div>
     </div>
+
+    <AssignInstructorsModal
+      :open="Boolean(assignTarget)"
+      :course="assignTarget"
+      @close="assignTarget = null"
+    />
 
     <!-- Create Course Modal -->
     <AppModal
@@ -168,8 +196,8 @@ const statusOptions = [
         <FormField
           v-model="newCourse.course_code"
           name="course_code"
-          label="Course Code"
-          placeholder="e.g. IT-310-AIEM1"
+          label="Course Code & Section"
+          placeholder="e.g. IT-310 - BSIT 3A or IT 108"
           required
         />
         <FormField
@@ -179,6 +207,34 @@ const statusOptions = [
           placeholder="e.g. Systems Integration and Architecture"
           required
         />
+        <div v-if="auth.isAdmin && instructorsList.length" class="form-group">
+          <label for="new-course-ins" class="form-label">Primary Faculty-in-Charge *</label>
+          <select id="new-course-ins" v-model.number="newCourse.instructor_id" class="form-select" required>
+            <option v-for="u in instructorsList" :key="u.id" :value="u.id">
+              {{ u.profile.first_name }} {{ u.profile.last_name }} ({{ u.email }})
+            </option>
+          </select>
+        </div>
+        <div
+          v-if="auth.isAdmin && instructorsList.filter((u) => u.id !== newCourse.instructor_id).length"
+          class="form-group"
+        >
+          <span class="form-label">Additional Co-Instructors (Optional)</span>
+          <div class="flex flex-wrap gap-3 mt-1">
+            <label
+              v-for="u in instructorsList.filter((u) => u.id !== newCourse.instructor_id)"
+              :key="u.id"
+              class="flex items-center gap-2 text-sm"
+            >
+              <input
+                v-model="newCourse.co_instructor_ids"
+                type="checkbox"
+                :value="u.id"
+              />
+              <span>{{ u.profile.first_name }} {{ u.profile.last_name }}</span>
+            </label>
+          </div>
+        </div>
         <FormField
           v-model="newCourse.description"
           name="description"

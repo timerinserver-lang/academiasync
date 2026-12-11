@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 import type { EnrollmentStatus } from '~/types'
 
@@ -14,8 +14,8 @@ export default defineEventHandler(async (event) => {
   const course = db.courses.find((c) => c.id === enrollment.course_id)
   if (!course) throw notFound('Associated course not found.')
 
-  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
-    throw forbidden('Only the assigned faculty-in-charge or an administrator can approve enrollments.')
+  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(course.id, user.id)) {
+    throw forbidden('Only an assigned faculty-in-charge or an administrator can approve enrollments.')
   }
 
   const body = await readBody(event)

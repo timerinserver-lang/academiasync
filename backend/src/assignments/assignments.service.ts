@@ -16,17 +16,24 @@ export class AssignmentsService {
       actor.role === 'STUDENT'
         ? (a.submissions || []).find((s: any) => s.studentId === actor.sub) || null
         : null;
+    const coWeight =
+      a.outcome?.weightPct !== null && a.outcome?.weightPct !== undefined
+        ? Number(a.outcome.weightPct)
+        : null;
     return {
       id: a.id,
       course_id: a.courseId,
       co_id: a.coId,
       module_id: a.moduleId,
       title: a.title,
-      description: null,
+      description: a.description ?? null,
       category: a.category,
+      domain_tag: a.domainTag ?? null,
       max_score: a.maxScore,
       passing_score: a.passingScore,
       weight_percentage: Number(a.weightPercentage),
+      final_weight_pct:
+        coWeight !== null ? Number(((coWeight * Number(a.weightPercentage)) / 100).toFixed(2)) : null,
       due_date: a.dueDate,
       course_code: a.course?.courseCode,
       course_title: a.course?.title,
@@ -136,7 +143,12 @@ export class AssignmentsService {
       courseIds = enrs.map((e) => e.courseId);
     } else if (actor.role === 'INSTRUCTOR') {
       const cs = await this.prisma.course.findMany({
-        where: { instructorId: actor.sub },
+        where: {
+          OR: [
+            { instructorId: actor.sub },
+            { instructors: { some: { instructorId: actor.sub } } },
+          ],
+        },
         select: { id: true },
       });
       courseIds = cs.map((c) => c.id);
@@ -174,16 +186,24 @@ export class AssignmentsService {
   }
 
   async create(courseId: number, dto: any, actor: any) {
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { instructors: true },
+    });
     if (!course) throw new NotFoundException('Course not found.');
-    if (actor.role === 'INSTRUCTOR' && course.instructorId !== actor.sub) {
-      throw new ForbiddenException('Only the assigned course instructor or an administrator can create assignments.');
+    const isAssigned =
+      course.instructorId === actor.sub ||
+      course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
+      throw new ForbiddenException('Only an assigned course instructor or an administrator can create assignments.');
     }
 
     const title = String(dto.title || '').trim();
+    const description = dto.description ? String(dto.description).trim() : null;
     const coId = Number(dto.coId || dto.co_id);
     const moduleId = dto.moduleId || dto.module_id ? Number(dto.moduleId || dto.module_id) : null;
     const category = String(dto.category || 'ACTIVITY').toUpperCase();
+    const domainTag = dto.domainTag || dto.domain_tag ? String(dto.domainTag || dto.domain_tag).trim().toUpperCase() : 'C/P';
     const maxScore = Number(dto.maxScore ?? dto.max_score);
     const passingScore = Number(dto.passingScore ?? dto.passing_score ?? Math.ceil(maxScore * 0.6));
     const weightPercentage = Number(dto.weightPercentage ?? dto.weight_percentage ?? 25);
@@ -192,8 +212,8 @@ export class AssignmentsService {
     if (title.length < 3) throw new BadRequestException('Title must be at least 3 characters.');
     const co = await this.prisma.courseOutcome.findFirst({ where: { id: coId, courseId } });
     if (!co) throw new BadRequestException('A valid Course Outcome (co_id) belonging to this course is required.');
-    if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT'].includes(category)) {
-      throw new BadRequestException('Category must be QUIZ, ACTIVITY, LABORATORY, or PROJECT.');
+    if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
+      throw new BadRequestException('Category must be QUIZ, ACTIVITY, LABORATORY, PROJECT, EXAM, or PRESENTATION.');
     }
     if (!Number.isInteger(maxScore) || maxScore < 1) {
       throw new BadRequestException('max_score must be a positive integer.');
@@ -218,7 +238,9 @@ export class AssignmentsService {
         coId,
         moduleId,
         title,
+        description,
         category: category as any,
+        domainTag,
         maxScore,
         passingScore,
         weightPercentage,

@@ -1,6 +1,11 @@
 import { defineEventHandler } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, getCourseInstructors } from '~/server/utils/db'
 import { requireAuth } from '~/server/utils/auth'
+import {
+  computeCsuGradingSummary,
+  computeWeightedCoScore,
+  getDefaultCoWeight,
+} from '~/utils/csuGrading'
 import type { RosterStudentStatus } from '~/types'
 
 export default defineEventHandler((event) => {
@@ -22,34 +27,36 @@ export default defineEventHandler((event) => {
           : 'UNENROLLED'
         : undefined
 
-    // Compute student's live CO attainment % for enrolled courses (for CourseCard gauge)
+    // Compute student's live weighted CO attainment % for enrolled courses (for CourseCard gauge)
     let co_attainment_pct: number | null = null
     let co_attained_count = 0
     const courseOutcomes = db.course_outcomes.filter((co) => co.course_id === c.id)
     if (user.role === 'STUDENT' && enrollment_status === 'APPROVED' && courseOutcomes.length > 0) {
-      const scores: number[] = []
-      for (const co of courseOutcomes) {
+      const outcomeSummaries = courseOutcomes.map((co, idx) => {
         const coAssigns = db.assignments.filter((a) => a.course_id === c.id && a.co_id === co.id)
-        let earned = 0
-        let possible = 0
-        for (const a of coAssigns) {
+        const mapped = coAssigns.map((a) => {
           const sub = db.submissions.find(
-            (s) => s.assignment_id === a.id && s.student_id === user.id && s.submission_status === 'GRADED' && s.raw_score !== null
+            (s) => s.assignment_id === a.id && s.student_id === user.id
           )
-          if (sub && sub.raw_score !== null) {
-            earned += sub.raw_score
-            possible += a.max_score
+          return {
+            raw_score: sub?.raw_score ?? null,
+            max_score: a.max_score,
+            weight_percentage: a.weight_percentage,
+            submission_status: sub ? sub.submission_status : 'NOT_SUBMITTED',
           }
+        })
+        const co_score_pct = computeWeightedCoScore(mapped)
+        const attained = co_score_pct !== null && co_score_pct >= co.target_pct
+        if (attained) co_attained_count++
+        return {
+          co_score_pct,
+          attained,
+          co_weight_pct: co.weight_pct ?? getDefaultCoWeight(idx, courseOutcomes.length),
         }
-        if (possible > 0) {
-          const pct = Number(((earned / possible) * 100).toFixed(1))
-          scores.push(pct)
-          if (pct >= co.target_pct) co_attained_count++
-        }
-      }
-      if (scores.length > 0) {
-        co_attainment_pct = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
-      }
+      })
+      const csu = computeCsuGradingSummary(outcomeSummaries)
+      co_attainment_pct =
+        csu.weighted_average_pct !== null ? Math.round(csu.weighted_average_pct) : null
     }
 
     return {
@@ -57,6 +64,7 @@ export default defineEventHandler((event) => {
       instructor_name: getUserFullName(c.instructor_id),
       instructor_title: instructorProfile?.program_or_title || null,
       instructor_avatar: instructorProfile?.avatar_url || null,
+      instructors: getCourseInstructors(c.id),
       assignment_count: db.assignments.filter((a) => a.course_id === c.id).length,
       enrolled_count: courseEnrollments.filter((e) => e.enrollment_status === 'APPROVED').length,
       pending_enrollment_count: courseEnrollments.filter((e) => e.enrollment_status === 'PENDING').length,

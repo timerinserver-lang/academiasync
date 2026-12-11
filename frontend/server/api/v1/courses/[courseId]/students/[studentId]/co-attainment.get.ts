@@ -1,6 +1,12 @@
 import { defineEventHandler, getRouterParam } from 'h3'
 import { getDb, getUserFullName } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
+import {
+  computeCsuGradingSummary,
+  computeWeightedCoScore,
+  getDefaultCoDomain,
+  getDefaultCoWeight,
+} from '~/utils/csuGrading'
 import type { COAttainmentItem, StudentCOAttainment } from '~/types'
 
 export default defineEventHandler((event): StudentCOAttainment => {
@@ -15,13 +21,18 @@ export default defineEventHandler((event): StudentCOAttainment => {
   if (user.role === 'STUDENT' && user.id !== studentId) {
     throw forbidden('Students can only view their own Course Outcome attainment.')
   }
-  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
+  const isAssignedInstructor =
+    course.instructor_id === user.id ||
+    db.course_instructors.some((ci) => ci.course_id === courseId && ci.instructor_id === user.id)
+  if (user.role === 'INSTRUCTOR' && !isAssignedInstructor) {
     throw forbidden('Instructors can only view CO attainment for their assigned courses.')
   }
 
   const outcomes = db.course_outcomes.filter((co) => co.course_id === courseId)
-  const items: COAttainmentItem[] = outcomes.map((co) => {
+  const items: COAttainmentItem[] = outcomes.map((co, idx) => {
     const coAssignments = db.assignments.filter((a) => a.course_id === courseId && a.co_id === co.id)
+    const co_weight_pct = co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length)
+    const domain_tag = co.domain_tag || getDefaultCoDomain(idx)
     let points_earned = 0
     let points_possible = 0
     let graded_count = 0
@@ -38,6 +49,8 @@ export default defineEventHandler((event): StudentCOAttainment => {
         title: a.title,
         category: a.category,
         weight_percentage: a.weight_percentage,
+        final_weight_pct: Number(((co_weight_pct * a.weight_percentage) / 100).toFixed(2)),
+        domain_tag: a.domain_tag || domain_tag,
         raw_score: sub?.raw_score ?? null,
         max_score: a.max_score,
         percentage_score: sub?.percentage_score ?? null,
@@ -46,14 +59,16 @@ export default defineEventHandler((event): StudentCOAttainment => {
       }
     })
 
-    const co_score_pct =
-      points_possible > 0 ? Number(((points_earned / points_possible) * 100).toFixed(2)) : null
+    const co_score_pct = computeWeightedCoScore(assignmentDetails)
     const attained = co_score_pct !== null && co_score_pct >= co.target_pct
 
     return {
       co_id: co.id,
       co_code: co.co_code,
       description: co.description,
+      co_weight_pct,
+      po_mapping: co.po_mapping ?? null,
+      domain_tag,
       points_earned,
       points_possible,
       co_score_pct,
@@ -65,16 +80,7 @@ export default defineEventHandler((event): StudentCOAttainment => {
     }
   })
 
-  const scoredOutcomes = items.filter((i) => i.co_score_pct !== null)
-  const overall_attainment_pct =
-    scoredOutcomes.length > 0
-      ? Number(
-          (
-            scoredOutcomes.reduce((acc, i) => acc + (i.co_score_pct || 0), 0) /
-            scoredOutcomes.length
-          ).toFixed(2)
-        )
-      : null
+  const csu_grading = computeCsuGradingSummary(items)
 
   return {
     course_id: course.id,
@@ -82,9 +88,10 @@ export default defineEventHandler((event): StudentCOAttainment => {
     course_title: course.title,
     student_id: studentId,
     student_name: getUserFullName(studentId),
-    overall_attainment_pct,
+    overall_attainment_pct: csu_grading.weighted_average_pct,
     attained_count: items.filter((i) => i.attained).length,
     total_outcomes: items.length,
+    csu_grading,
     outcomes: items,
   }
 })

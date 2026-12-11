@@ -41,6 +41,9 @@ export default defineEventHandler((event) => {
     co_code: co?.co_code,
     co_description: co?.description,
     co_target_pct: co?.target_pct,
+    final_weight_pct: co?.weight_pct
+      ? Number(((co.weight_pct * assignment.weight_percentage) / 100).toFixed(2))
+      : null,
     module_title: mod?.title || null,
     rubrics,
     my_submission,

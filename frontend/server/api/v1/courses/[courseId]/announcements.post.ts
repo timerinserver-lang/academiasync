@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId, getUserFullName } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
@@ -9,8 +9,8 @@ export default defineEventHandler(async (event) => {
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
-    throw forbidden('Only the assigned course instructor or an administrator can post announcements.')
+  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
+    throw forbidden('Only an assigned course instructor or an administrator can post announcements.')
   }
 
   const body = await readBody(event)

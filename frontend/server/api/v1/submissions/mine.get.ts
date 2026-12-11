@@ -1,5 +1,5 @@
 import { defineEventHandler } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -13,7 +13,7 @@ export default defineEventHandler((event) => {
         ? db.submissions.filter((s) => {
             const a = db.assignments.find((x) => x.id === s.assignment_id)
             const c = a ? db.courses.find((x) => x.id === a.course_id) : null
-            return c?.instructor_id === user.id
+            return Boolean(c && isCourseInstructor(c.id, user.id))
           })
         : db.submissions
 

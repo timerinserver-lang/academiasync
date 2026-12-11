@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
@@ -12,8 +12,8 @@ export default defineEventHandler(async (event) => {
 
   const course = db.courses.find((c) => c.id === enr.course_id)
   if (!course) throw notFound('Associated course not found.')
-  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
-    throw forbidden('Only the assigned course instructor or an administrator can record a final grade.')
+  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(course.id, user.id)) {
+    throw forbidden('Only an assigned course instructor or an administrator can record a final grade.')
   }
   if (enr.enrollment_status !== 'APPROVED') {
     throw badRequest('Final grades can only be recorded for APPROVED enrollments.')

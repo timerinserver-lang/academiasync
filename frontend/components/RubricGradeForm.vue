@@ -12,6 +12,7 @@ const emit = defineEmits<{
 }>()
 
 const subStore = useSubmissionsStore()
+const api = useApi()
 
 const hasRubrics = computed(() => props.assignment.rubrics && props.assignment.rubrics.length > 0)
 
@@ -39,6 +40,7 @@ const showHistory = ref(false)
 const saving = ref(false)
 const errors = ref<string[]>([])
 const successMsg = ref('')
+const previewFile = ref<{ file_name: string; file_url: string; file_type?: string | null } | null>(null)
 
 const computedTotal = computed(() => {
   if (hasRubrics.value) {
@@ -141,20 +143,73 @@ async function saveGrade(mode: 'GRADED' | 'RETURNED') {
     <!-- Submitted Content & Attachments -->
     <div class="submission-box mt-3">
       <div class="text-xs fw-700 text-muted mb-1">SUBMITTED WORK / REPOSITORY</div>
-      <p class="submission-content">{{ submission.content_url }}</p>
+      <p class="submission-content">
+        <template v-for="(tok, idx) in tokenizeTextWithUrls(submission.content_url)" :key="idx">
+          <a
+            v-if="tok.href"
+            :href="tok.href"
+            target="_blank"
+            rel="noopener noreferrer"
+            style="color: var(--brand-600); text-decoration: underline"
+          >
+            {{ tok.text }}
+          </a>
+          <span v-else>{{ tok.text }}</span>
+        </template>
+      </p>
 
       <div v-if="submission.attachments?.length" class="attachments-row mt-2">
-        <a
-          v-for="att in submission.attachments"
-          :key="att.id"
-          :href="att.file_url"
-          target="_blank"
-          rel="noopener"
-          class="attachment-chip"
-        >
+        <div v-for="att in submission.attachments" :key="att.id" class="attachment-chip">
           <span class="att-type">{{ att.file_type || 'FILE' }}</span>
-          <span>{{ att.file_name }}</span>
-        </a>
+          <a
+            v-if="isExternalLinkUrl(att.file_url)"
+            :href="normalizeExternalUrl(att.file_url)"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="att-name"
+            style="color: var(--brand-600); text-decoration: underline"
+          >
+            {{ att.file_name }}
+          </a>
+          <span v-else class="att-name">{{ att.file_name }}</span>
+          <button
+            type="button"
+            class="att-action att-view"
+            title="Preview file inline"
+            @click="previewFile = att"
+          >
+            View
+          </button>
+          <a
+            v-if="isExternalLinkUrl(att.file_url)"
+            :href="normalizeExternalUrl(att.file_url)"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="att-action att-download"
+            title="Open external link"
+          >
+            Open Link ↗
+          </a>
+          <template v-else>
+            <a
+              :href="api.resolveFileUrl(att.file_url, { name: att.file_name })"
+              target="_blank"
+              rel="noopener"
+              class="att-action att-tab"
+              title="Open file in new tab"
+            >
+              New Tab
+            </a>
+            <a
+              :href="api.resolveFileUrl(att.file_url, { download: true, name: att.file_name })"
+              :download="att.file_name"
+              class="att-action att-download"
+              title="Download file"
+            >
+              Download
+            </a>
+          </template>
+        </div>
       </div>
     </div>
 
@@ -293,6 +348,11 @@ async function saveGrade(mode: 'GRADED' | 'RETURNED') {
         </div>
       </div>
     </div>
+      <SubmissionFilePreviewModal
+        :open="Boolean(previewFile)"
+        :file="previewFile"
+        @close="previewFile = null"
+      />
   </article>
 </template>
 
@@ -336,6 +396,34 @@ async function saveGrade(mode: 'GRADED' | 'RETURNED') {
   padding: 0.1rem 0.35rem;
   border-radius: 4px;
   font-size: 0.7rem;
+}
+.att-name {
+  margin-right: 0.25rem;
+}
+.att-action {
+  padding: 0.14rem 0.48rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-decoration: none;
+  border: none;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.att-action:hover {
+  opacity: 0.85;
+}
+.att-view {
+  background: var(--brand-600);
+  color: #ffffff;
+}
+.att-tab {
+  background: var(--bg-muted);
+  color: var(--text-primary);
+}
+.att-download {
+  background: var(--accent-600, #0d9488);
+  color: #ffffff;
 }
 .co-live-bar {
   display: flex;

@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -34,6 +35,15 @@ export class UsersController {
   @Roles('ADMIN')
   create(@Body() dto: CreateUserDto) {
     return this.service.create(dto);
+  }
+
+  @Put(':userId/courses')
+  @Roles('ADMIN')
+  syncCourses(
+    @Param('userId', ParseIntPipe) userId: number,
+    @Body() dto: any,
+  ) {
+    return this.service.syncInstructorCourses(userId, dto);
   }
 }
 

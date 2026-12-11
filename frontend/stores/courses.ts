@@ -36,11 +36,17 @@ export const useCoursesStore = defineStore('courses', () => {
   const filtered = computed(() => {
     const q = search.value.trim().toLowerCase()
     return courses.value.filter((c) => {
+      const instructorNames = [
+        c.instructor_name || '',
+        ...(c.instructors || []).map((i) => i.name),
+      ]
+        .join(' ')
+        .toLowerCase()
       const matchesText =
         !q ||
         c.course_code.toLowerCase().includes(q) ||
         c.title.toLowerCase().includes(q) ||
-        (c.instructor_name || '').toLowerCase().includes(q)
+        instructorNames.includes(q)
       const matchesStatus =
         statusFilter.value === 'ALL' || c.enrollment_status === statusFilter.value
       return matchesText && matchesStatus
@@ -109,6 +115,7 @@ export const useCoursesStore = defineStore('courses', () => {
     title: string
     description?: string
     instructor_id?: number
+    instructor_ids?: number[]
   }) {
     const created = await request<Course>('/courses', { method: 'POST', body: payload })
     await fetchCourses()
@@ -154,6 +161,51 @@ export const useCoursesStore = defineStore('courses', () => {
     return res
   }
 
+  async function assignInstructor(courseId: number, instructorId: number, isPrimary = false) {
+    const res = await request(`/courses/${courseId}/instructors`, {
+      method: 'POST',
+      body: { instructor_id: instructorId, is_primary: isPrimary },
+    })
+    await fetchCourses()
+    if (current.value?.id === courseId) await fetchCourse(courseId)
+    return res
+  }
+
+  async function removeInstructor(courseId: number, instructorId: number) {
+    const res = await request(`/courses/${courseId}/instructors/${instructorId}`, {
+      method: 'DELETE',
+    })
+    await fetchCourses()
+    if (current.value?.id === courseId) await fetchCourse(courseId)
+    return res
+  }
+
+  async function syncCourseInstructors(
+    courseId: number,
+    payload: { instructor_ids: number[]; primary_instructor_id: number }
+  ) {
+    const res = await request(`/courses/${courseId}/instructors`, {
+      method: 'PUT',
+      body: payload,
+    })
+    await fetchCourses()
+    if (current.value?.id === courseId) await fetchCourse(courseId)
+    return res
+  }
+
+  async function syncInstructorCourses(
+    instructorId: number,
+    payload: { course_ids: number[]; primary_course_ids: number[] }
+  ) {
+    const res = await request(`/users/${instructorId}/courses`, {
+      method: 'PUT',
+      body: payload,
+    })
+    await fetchCourses()
+    if (current.value) await fetchCourse(current.value.id)
+    return res
+  }
+
   async function createModule(
     courseId: number,
     payload: { title: string; summary?: string; sequence_order?: number; is_published?: boolean }
@@ -180,7 +232,14 @@ export const useCoursesStore = defineStore('courses', () => {
 
   async function createOutcome(
     courseId: number,
-    payload: { co_code: string; description: string; target_pct: number }
+    payload: {
+      co_code: string
+      description: string
+      target_pct: number
+      weight_pct?: number | null
+      po_mapping?: string | null
+      domain_tag?: string | null
+    }
   ) {
     const res = await request<CourseOutcome>(`/courses/${courseId}/outcomes`, {
       method: 'POST',
@@ -221,6 +280,10 @@ export const useCoursesStore = defineStore('courses', () => {
     requestEnrollment,
     updateEnrollmentStatus,
     recordFinalGrade,
+    assignInstructor,
+    removeInstructor,
+    syncCourseInstructors,
+    syncInstructorCourses,
     createModule,
     createAnnouncement,
     createOutcome,

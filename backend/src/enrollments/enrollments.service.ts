@@ -42,7 +42,11 @@ export class EnrollmentsService {
     if (actor.role === 'STUDENT') {
       where.studentId = actor.sub;
     } else if (actor.role === 'INSTRUCTOR') {
-      where.OR = [{ course: { instructorId: actor.sub } }, { facultyInChargeId: actor.sub }];
+      where.OR = [
+        { course: { instructorId: actor.sub } },
+        { course: { instructors: { some: { instructorId: actor.sub } } } },
+        { facultyInChargeId: actor.sub },
+      ];
     }
     const rows = await this.prisma.enrollment.findMany({
       where,
@@ -65,11 +69,17 @@ export class EnrollmentsService {
       throw new BadRequestException('course_id and student_id are required.');
     }
 
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { instructors: true },
+    });
     if (!course) throw new NotFoundException('Course not found.');
-    if (actor.role === 'INSTRUCTOR' && course.instructorId !== actor.sub) {
+    const isAssigned =
+      course.instructorId === actor.sub ||
+      course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException(
-        'Only the assigned faculty-in-charge or an administrator can enroll students in this course.',
+        'Only an assigned faculty-in-charge or an administrator can enroll students in this course.',
       );
     }
 
@@ -128,12 +138,15 @@ export class EnrollmentsService {
   async updateStatus(id: number, dto: any, actor: any) {
     const enr = await this.prisma.enrollment.findUnique({
       where: { id },
-      include: { course: true },
+      include: { course: { include: { instructors: true } } },
     });
     if (!enr) throw new NotFoundException('Enrollment record not found.');
-    if (actor.role === 'INSTRUCTOR' && enr.course.instructorId !== actor.sub) {
+    const isAssigned =
+      enr.course.instructorId === actor.sub ||
+      enr.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException(
-        'Only the assigned faculty-in-charge or an administrator can approve enrollments.',
+        'Only an assigned faculty-in-charge or an administrator can approve enrollments.',
       );
     }
     if (enr.finalGradeStatus) {
@@ -167,12 +180,15 @@ export class EnrollmentsService {
   async recordFinalGrade(id: number, dto: any, actor: any) {
     const enr = await this.prisma.enrollment.findUnique({
       where: { id },
-      include: { course: true },
+      include: { course: { include: { instructors: true } } },
     });
     if (!enr) throw new NotFoundException('Enrollment record not found.');
-    if (actor.role === 'INSTRUCTOR' && enr.course.instructorId !== actor.sub) {
+    const isAssigned =
+      enr.course.instructorId === actor.sub ||
+      enr.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException(
-        'Only the assigned course instructor or an administrator can record a final grade.',
+        'Only an assigned course instructor or an administrator can record a final grade.',
       );
     }
     if (enr.enrollmentStatus !== 'APPROVED') {

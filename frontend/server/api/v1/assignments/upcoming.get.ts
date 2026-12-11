@@ -1,5 +1,5 @@
 import { defineEventHandler } from 'h3'
-import { getDb } from '~/server/utils/db'
+import { getDb, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -12,7 +12,7 @@ export default defineEventHandler((event) => {
       .filter((e) => e.student_id === user.id && e.enrollment_status === 'APPROVED')
       .map((e) => e.course_id)
   } else if (user.role === 'INSTRUCTOR') {
-    courseIds = db.courses.filter((c) => c.instructor_id === user.id).map((c) => c.id)
+    courseIds = db.courses.filter((c) => isCourseInstructor(c.id, user.id)).map((c) => c.id)
   } else {
     courseIds = db.courses.map((c) => c.id)
   }

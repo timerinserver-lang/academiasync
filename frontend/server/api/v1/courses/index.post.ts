@@ -1,9 +1,9 @@
 import { defineEventHandler, readBody } from 'h3'
-import { getDb, nextId, getUserFullName } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, getCourseInstructors } from '~/server/utils/db'
 import { requireAuth, badRequest, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['ADMIN'])
   const body = await readBody(event)
 
   const course_code = String(body?.course_code || '').trim().toUpperCase()
@@ -38,6 +38,21 @@ export default defineEventHandler(async (event) => {
   }
   db.courses.push(course)
 
+  // Populate M:N course_instructors bridging table
+  const assignedIds: number[] = Array.isArray(body?.instructor_ids) && body.instructor_ids.length
+    ? [...new Set(body.instructor_ids.map(Number))]
+    : [instructor_id]
+  if (!assignedIds.includes(instructor_id)) assignedIds.unshift(instructor_id)
+  for (const insId of assignedIds) {
+    db.course_instructors.push({
+      id: nextId('course_instructors'),
+      course_id: course.id,
+      instructor_id: insId,
+      is_primary: insId === instructor_id,
+      assigned_at: now,
+    })
+  }
+
   if (Array.isArray(body?.outcomes) && body.outcomes.length > 0) {
     for (const co of body.outcomes) {
       db.course_outcomes.push({
@@ -53,6 +68,7 @@ export default defineEventHandler(async (event) => {
   return {
     ...course,
     instructor_name: getUserFullName(course.instructor_id),
+    instructors: getCourseInstructors(course.id),
     assignment_count: 0,
     enrolled_count: 0,
     pending_enrollment_count: 0,

@@ -75,6 +75,7 @@ async function handleSave() {
             v-model="form.program_or_title"
             name="program_or_title"
             :label="auth.isStudent ? 'Degree Program & Section' : 'Academic Rank / Title'"
+            :placeholder="auth.isStudent ? 'e.g. BSIT - 3A' : 'e.g. Assistant Professor'"
           />
           <FormField
             v-model="form.contact_number"

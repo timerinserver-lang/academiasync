@@ -8,6 +8,8 @@ definePageMeta({ middleware: ['auth'] })
 const auth = useAuthStore()
 const coursesStore = useCoursesStore()
 const subStore = useSubmissionsStore()
+const api = useApi()
+const toast = useToast()
 const route = useRoute()
 
 const assignmentId = computed(() => Number(route.params.id))
@@ -16,31 +18,125 @@ const mySub = computed(() => assignment.value?.my_submission || null)
 
 const contentUrl = ref('')
 const remarks = ref('')
-const attachments = ref<{ file_name: string; file_url: string; file_type: string }[]>([])
-const newAtt = reactive({ file_name: '', file_url: '', file_type: 'PDF' })
+const attachments = ref<{ file_name: string; file_url: string; file_type: string; size?: number }[]>([])
+const newAtt = reactive({ file_name: '', file_url: '', file_type: 'URL' })
 
+const isDragging = ref(false)
+const uploadingFile = ref(false)
 const submitting = ref(false)
 const errors = ref<string[]>([])
 const successMsg = ref('')
+const previewFile = ref<{ file_name: string; file_url: string; file_type?: string | null } | null>(null)
 
 async function load() {
+  errors.value = []
   await coursesStore.fetchAssignment(assignmentId.value)
-  if (assignment.value?.my_submission) {
-    contentUrl.value = assignment.value.my_submission.content_url
+  contentUrl.value = assignment.value?.my_submission?.content_url || ''
+  attachments.value = (assignment.value?.my_submission?.attachments || []).map((att) => ({
+    file_name: att.file_name,
+    file_url: att.file_url,
+    file_type: att.file_type || 'FILE',
+  }))
+  if (auth.isInstructor || auth.isAdmin) {
+    await subStore.fetchForAssignment(assignmentId.value).catch(() => {})
   }
 }
 
 onMounted(load)
+watch(assignmentId, load)
 
-function addAttachment() {
-  if (!newAtt.file_name.trim() || !newAtt.file_url.trim()) return
+async function uploadFilesList(files: File[]) {
+  if (!files.length) return
+  uploadingFile.value = true
+  errors.value = []
+  try {
+    for (const file of files) {
+      if (file.size > 25 * 1024 * 1024) {
+        toast.error(`"${file.name}" exceeds the 25 MB upload limit.`)
+        continue
+      }
+      const uploaded = await api.uploadFile(file)
+      const ext = file.name.split('.').pop()?.toUpperCase() || 'FILE'
+      attachments.value.push({
+        file_name: uploaded.file_name || file.name,
+        file_url: uploaded.file_url,
+        file_type: uploaded.file_type || ext.slice(0, 10),
+        size: uploaded.size ?? file.size,
+      })
+      toast.success(`Uploaded "${file.name}"`)
+    }
+  } catch (err) {
+    errors.value = extractApiError(err)
+    toast.error(errors.value[0] || 'File upload failed.')
+  } finally {
+    uploadingFile.value = false
+  }
+}
+
+async function onFileSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  await uploadFilesList(files)
+  input.value = ''
+}
+
+async function onDropFiles(e: DragEvent) {
+  isDragging.value = false
+  const files = Array.from(e.dataTransfer?.files || [])
+  await uploadFilesList(files)
+}
+
+function formatFileSize(bytes?: number) {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function addAttachment(): boolean {
+  let rawUrl = newAtt.file_url.trim()
+  let rawLabel = newAtt.file_name.trim()
+
+  if (!rawUrl && !rawLabel) {
+    toast.warning('Please paste a link URL (e.g. https://...) to add.')
+    return false
+  }
+
+  if (!rawUrl && rawLabel) {
+    const asUrl = normalizeExternalUrl(rawLabel)
+    if (asUrl && /^https?:\/\//i.test(asUrl)) {
+      rawUrl = rawLabel
+      rawLabel = ''
+    }
+  }
+
+  const url = normalizeExternalUrl(rawUrl)
+  if (!url || !/^https?:\/\//i.test(url)) {
+    toast.error('Please enter a valid link URL (e.g. https://github.com/user/repo).')
+    return false
+  }
+
+  let label = rawLabel
+  if (!label) {
+    try {
+      const parsed = new URL(url)
+      const pathPart = parsed.pathname !== '/' ? parsed.pathname : ''
+      const combined = `${parsed.hostname}${pathPart}`
+      label = combined.length > 60 ? `${combined.slice(0, 57)}...` : combined
+    } catch {
+      label = url.slice(0, 60)
+    }
+  }
+
   attachments.value.push({
-    file_name: newAtt.file_name.trim(),
-    file_url: newAtt.file_url.trim(),
-    file_type: newAtt.file_type,
+    file_name: label,
+    file_url: url,
+    file_type: newAtt.file_type || 'URL',
   })
   newAtt.file_name = ''
   newAtt.file_url = ''
+  toast.success(`Added link "${label}"`)
+  return true
 }
 
 function removeAttachment(idx: number) {
@@ -56,8 +152,18 @@ const canSubmitOrResubmit = computed(() => {
 async function handleSubmit() {
   errors.value = []
   successMsg.value = ''
-  if (contentUrl.value.trim().length < 10) {
-    errors.value = ['Please provide at least 10 characters (repository link or written response).']
+
+  // Auto-include any pending link the student typed without clicking "Add Link"
+  if (newAtt.file_url.trim() || newAtt.file_name.trim()) {
+    const ok = addAttachment()
+    if (!ok) return
+  }
+
+  if (attachments.value.length === 0 && contentUrl.value.trim().length < 5) {
+    errors.value = [
+      'Please upload at least one submission file or provide a written response / repository URL (min 5 characters).',
+    ]
+    toast.error(errors.value[0])
     return
   }
   submitting.value = true
@@ -72,14 +178,15 @@ async function handleSubmit() {
       },
       isResubmit
     )
-    attachments.value = []
     remarks.value = ''
-    await load()
+    await Promise.all([load(), subStore.fetchMine()])
     successMsg.value = isResubmit
       ? 'Revised submission uploaded and logged as a new version in submission history!'
       : 'Work submitted successfully and logged as Version 1!'
+    toast.success(successMsg.value)
   } catch (err) {
     errors.value = extractApiError(err)
+    toast.error(errors.value[0])
   } finally {
     submitting.value = false
   }
@@ -199,6 +306,69 @@ async function handleSubmit() {
               </p>
             </div>
 
+            <!-- Submitted Notes / URL (Clickable) -->
+            <div v-if="mySub?.content_url" class="att-builder mb-4">
+              <div class="text-xs fw-700 text-muted mb-1">SUBMITTED NOTES / REPOSITORY</div>
+              <p class="text-sm sub-content-wrap">
+                <template v-for="(tok, idx) in tokenizeTextWithUrls(mySub.content_url)" :key="idx">
+                  <a
+                    v-if="tok.href"
+                    :href="tok.href"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-url-link"
+                  >
+                    {{ tok.text }}
+                  </a>
+                  <span v-else>{{ tok.text }}</span>
+                </template>
+              </p>
+            </div>
+
+            <!-- Submitted Files & Links (View / Open / Download) -->
+            <div v-if="mySub?.attachments?.length" class="att-builder mb-4">
+              <div class="text-xs fw-700 text-muted mb-2">SUBMITTED FILES &amp; LINKS</div>
+              <div class="flex flex-wrap gap-2">
+                <div v-for="att in mySub.attachments" :key="att.id" class="att-file-card">
+                  <span class="badge badge-brand">{{ att.file_type || 'FILE' }}</span>
+                  <a
+                    v-if="isExternalLinkUrl(att.file_url)"
+                    :href="normalizeExternalUrl(att.file_url)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-sm fw-600 att-ext-link"
+                  >
+                    {{ att.file_name }}
+                  </a>
+                  <span v-else class="text-sm fw-600">{{ att.file_name }}</span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    @click="previewFile = att"
+                  >
+                    View
+                  </button>
+                  <a
+                    v-if="isExternalLinkUrl(att.file_url)"
+                    :href="normalizeExternalUrl(att.file_url)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="btn btn-outline btn-xs"
+                  >
+                    Open Link ↗
+                  </a>
+                  <a
+                    v-else
+                    :href="api.resolveFileUrl(att.file_url, { download: true, name: att.file_name })"
+                    :download="att.file_name"
+                    class="btn btn-outline btn-xs"
+                  >
+                    Download
+                  </a>
+                </div>
+              </div>
+            </div>
+
             <!-- Returned Notice -->
             <AlertBanner
               v-if="mySub?.submission_status === 'RETURNED'"
@@ -211,10 +381,10 @@ async function handleSubmit() {
               <FormField
                 v-model="contentUrl"
                 name="content_url"
-                label="Submission URL or Written Answer"
+                label="Submission URL or Written Notes"
                 type="textarea"
-                placeholder="Paste your GitHub repository link, document URL, or written response (min 10 characters)..."
-                required
+                placeholder="Paste your GitHub repository link, project summary, or notes (optional when files are uploaded below)..."
+                :required="attachments.length === 0"
               />
 
               <FormField
@@ -224,32 +394,197 @@ async function handleSubmit() {
                 placeholder="e.g. Initial lab submission with ERD PDF attached."
               />
 
-              <!-- Attachments Builder -->
+              <!-- Multer Drag-and-Drop File Upload + Optional Link Builder -->
               <div class="att-builder mb-4">
-                <div class="text-sm fw-600 mb-2">Submission Attachments (Optional)</div>
+                <div
+                  class="dropzone mb-3"
+                  :class="{ 'is-dragging': isDragging }"
+                  @dragover.prevent="isDragging = true"
+                  @dragleave.prevent="isDragging = false"
+                  @drop.prevent="onDropFiles"
+                >
+                  <div class="fw-700 text-sm">
+                    {{ uploadingFile ? 'Uploading file via Multer...' : 'Drag & drop project files here, or browse' }}
+                  </div>
+                  <p class="text-xs text-muted mt-1">
+                    PDF, DOCX, XLSX, PPTX, SQL, JSON, ZIP/RAR, Images, Source Code · Max 25 MB per file
+                  </p>
+                  <label class="btn btn-primary btn-sm mt-2" :style="{ cursor: uploadingFile ? 'wait' : 'pointer' }">
+                    {{ uploadingFile ? 'Uploading...' : '+ Choose Project File(s)' }}
+                    <input type="file" multiple :disabled="uploadingFile" style="display: none" @change="onFileSelected" />
+                  </label>
+                </div>
+
                 <div class="att-inputs">
-                  <input v-model="newAtt.file_name" class="form-input" placeholder="Filename (e.g. erd-v2.pdf)" />
-                  <input v-model="newAtt.file_url" class="form-input" placeholder="https://..." />
+                  <input
+                    v-model="newAtt.file_url"
+                    type="url"
+                    class="form-input"
+                    placeholder="Paste link URL (e.g. https://github.com/...)"
+                    @keydown.enter.prevent="addAttachment"
+                  />
+                  <input
+                    v-model="newAtt.file_name"
+                    class="form-input"
+                    placeholder="Link label (optional, e.g. GitHub Repo)"
+                    @keydown.enter.prevent="addAttachment"
+                  />
                   <select v-model="newAtt.file_type" class="form-select" style="width: 100px">
-                    <option value="PDF">PDF</option>
-                    <option value="ZIP">ZIP</option>
                     <option value="URL">URL</option>
+                    <option value="PDF">PDF</option>
+                    <option value="DOCX">DOCX</option>
+                    <option value="ZIP">ZIP</option>
+                    <option value="SQL">SQL</option>
                     <option value="JSON">JSON</option>
                   </select>
-                  <button type="button" class="btn btn-outline btn-sm" @click="addAttachment">Add</button>
+                  <button type="button" class="btn btn-outline btn-sm" @click="addAttachment">Add Link</button>
                 </div>
-                <div v-if="attachments.length" class="flex flex-wrap gap-2 mt-2">
-                  <span v-for="(att, i) in attachments" :key="i" class="badge badge-brand">
-                    {{ att.file_type }}: {{ att.file_name }}
-                    <button type="button" class="x-btn" @click="removeAttachment(i)">✕</button>
-                  </span>
+                <div v-if="attachments.length" class="flex flex-wrap gap-2 mt-3">
+                  <div v-for="(att, i) in attachments" :key="i" class="att-file-card">
+                    <span class="badge badge-brand">{{ att.file_type }}</span>
+                    <a
+                      v-if="isExternalLinkUrl(att.file_url)"
+                      :href="normalizeExternalUrl(att.file_url)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-sm fw-600 att-ext-link"
+                    >
+                      {{ att.file_name }}
+                    </a>
+                    <span v-else class="text-sm fw-600">{{ att.file_name }}</span>
+                    <span v-if="att.size" class="text-xs text-muted">({{ formatFileSize(att.size) }})</span>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      @click="previewFile = att"
+                    >
+                      View
+                    </button>
+                    <a
+                      v-if="isExternalLinkUrl(att.file_url)"
+                      :href="normalizeExternalUrl(att.file_url)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn btn-outline btn-xs"
+                    >
+                      Open Link ↗
+                    </a>
+                    <a
+                      v-else
+                      :href="api.resolveFileUrl(att.file_url, { download: true, name: att.file_name })"
+                      :download="att.file_name"
+                      class="btn btn-outline btn-xs"
+                    >
+                      Download
+                    </a>
+                    <button type="button" class="x-btn" title="Remove file" @click="removeAttachment(i)">✕</button>
+                  </div>
                 </div>
               </div>
 
-              <button type="submit" class="btn btn-primary" :disabled="submitting" :aria-busy="submitting">
+              <button type="submit" class="btn btn-primary" :disabled="submitting || uploadingFile" :aria-busy="submitting">
                 {{ submitting ? 'Submitting...' : mySub ? 'Submit Revised Version' : 'Submit Work' }}
               </button>
             </form>
+          </div>
+
+          <!-- Instructor / Admin: Student Submissions & Uploaded Files Quick View/Download -->
+          <div v-if="auth.isInstructor || auth.isAdmin" class="card">
+            <div class="card-header">
+              <div>
+                <h2>Student Submissions &amp; Uploaded Files ({{ subStore.forAssignment.length }})</h2>
+                <p class="text-xs text-muted mt-1">
+                  Inspect student deliverables inline or download submitted files directly.
+                </p>
+              </div>
+              <NuxtLink :to="`/assignments/${assignment.id}/grading`" class="btn btn-primary btn-sm">
+                Open Rubric Grading
+              </NuxtLink>
+            </div>
+
+            <LoadingState v-if="subStore.loading && !subStore.forAssignment.length" message="Loading student submissions..." />
+            <EmptyState
+              v-else-if="!subStore.forAssignment.length"
+              title="No student submissions yet"
+              description="Submitted project files and links from enrolled students will appear here."
+            />
+            <div v-else class="stack">
+              <article v-for="sub in subStore.forAssignment" :key="sub.id" class="sub-list-row">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <strong class="text-sm">{{ sub.student_name }}</strong>
+                      <span v-if="sub.student_institutional_id" class="badge badge-slate">
+                        {{ sub.student_institutional_id }}
+                      </span>
+                      <StatusBadge :status="sub.submission_status" />
+                    </div>
+                    <div class="text-xs text-muted mt-1">
+                      {{ sub.student_email }} · Submitted {{ formatDateTime(sub.submitted_at) }}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span v-if="sub.raw_score !== null" class="badge badge-success">
+                      {{ sub.raw_score }}/{{ assignment.max_score }} ({{ sub.percentage_score }}%)
+                    </span>
+                    <NuxtLink :to="`/assignments/${assignment.id}/grading`" class="btn btn-outline btn-xs">
+                      {{ auth.isAdmin ? 'Inspect' : 'Grade' }}
+                    </NuxtLink>
+                  </div>
+                </div>
+
+                <p class="text-sm mt-2 sub-content-wrap">
+                  <template v-for="(tok, idx) in tokenizeTextWithUrls(sub.content_url)" :key="idx">
+                    <a
+                      v-if="tok.href"
+                      :href="tok.href"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-url-link"
+                    >
+                      {{ tok.text }}
+                    </a>
+                    <span v-else>{{ tok.text }}</span>
+                  </template>
+                </p>
+
+                <div v-if="sub.attachments?.length" class="flex flex-wrap gap-2 mt-2">
+                  <div v-for="att in sub.attachments" :key="att.id" class="att-file-card">
+                    <span class="badge badge-brand">{{ att.file_type || 'FILE' }}</span>
+                    <a
+                      v-if="isExternalLinkUrl(att.file_url)"
+                      :href="normalizeExternalUrl(att.file_url)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-sm fw-600 att-ext-link"
+                    >
+                      {{ att.file_name }}
+                    </a>
+                    <span v-else class="text-sm fw-600">{{ att.file_name }}</span>
+                    <button type="button" class="btn btn-primary btn-xs" @click="previewFile = att">
+                      View
+                    </button>
+                    <a
+                      v-if="isExternalLinkUrl(att.file_url)"
+                      :href="normalizeExternalUrl(att.file_url)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn btn-outline btn-xs"
+                    >
+                      Open Link ↗
+                    </a>
+                    <a
+                      v-else
+                      :href="api.resolveFileUrl(att.file_url, { download: true, name: att.file_name })"
+                      :download="att.file_name"
+                      class="btn btn-outline btn-xs"
+                    >
+                      Download
+                    </a>
+                  </div>
+                </div>
+              </article>
+            </div>
           </div>
         </div>
 
@@ -276,6 +611,12 @@ async function handleSubmit() {
           </div>
         </aside>
       </div>
+
+      <SubmissionFilePreviewModal
+        :open="Boolean(previewFile)"
+        :file="previewFile"
+        @close="previewFile = null"
+      />
     </template>
   </div>
 </template>
@@ -336,10 +677,52 @@ async function handleSubmit() {
   font-weight: 800;
   margin-left: 0.25rem;
 }
+.att-file-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding: 0.35rem 0.65rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.btn-xs {
+  padding: 0.18rem 0.5rem;
+  font-size: 0.74rem;
+  min-height: 26px;
+}
 .hist-card {
   padding: 0.8rem;
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+}
+.dropzone {
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 1.15rem 1rem;
+  text-align: center;
+  background: var(--bg-surface);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.dropzone.is-dragging {
+  border-color: var(--brand-600);
+  background: var(--brand-50);
+}
+.sub-list-row {
+  padding: 0.9rem 1rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.sub-content-wrap {
+  word-break: break-word;
+}
+.inline-url-link,
+.att-ext-link {
+  color: var(--brand-700);
+  text-decoration: underline;
+  word-break: break-all;
 }
 </style>

@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId } from '~/server/utils/db'
+import { getDb, nextId, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 import type { AssignmentCategory } from '~/types'
 
@@ -10,8 +10,8 @@ export default defineEventHandler(async (event) => {
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (user.role === 'INSTRUCTOR' && course.instructor_id !== user.id) {
-    throw forbidden('Only the assigned course instructor or an administrator can create assignments.')
+  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
+    throw forbidden('Only an assigned course instructor or an administrator can create assignments.')
   }
 
   const body = await readBody(event)
@@ -20,6 +20,7 @@ export default defineEventHandler(async (event) => {
   const co_id = Number(body?.co_id)
   const module_id = body?.module_id ? Number(body.module_id) : null
   const category = String(body?.category || 'ACTIVITY').toUpperCase() as AssignmentCategory
+  const domain_tag = body?.domain_tag ? String(body.domain_tag).trim().toUpperCase() : 'C/P'
   const max_score = Number(body?.max_score)
   const passing_score =
     body?.passing_score !== undefined ? Number(body.passing_score) : Math.ceil(max_score * 0.6)
@@ -30,8 +31,8 @@ export default defineEventHandler(async (event) => {
   if (title.length < 3 || title.length > 200) errors.push('Title must be 3 to 200 characters.')
   const co = db.course_outcomes.find((c) => c.id === co_id && c.course_id === courseId)
   if (!co) errors.push('A valid Course Outcome (co_id) belonging to this course is required.')
-  if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT'].includes(category)) {
-    errors.push('Category must be QUIZ, ACTIVITY, LABORATORY, or PROJECT.')
+  if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
+    errors.push('Category must be QUIZ, ACTIVITY, LABORATORY, PROJECT, EXAM, or PRESENTATION.')
   }
   if (!Number.isInteger(max_score) || max_score < 1 || max_score > 1000) {
     errors.push('Max score must be a whole number between 1 and 1000.')
@@ -68,6 +69,7 @@ export default defineEventHandler(async (event) => {
     title,
     description,
     category,
+    domain_tag,
     max_score,
     passing_score,
     weight_percentage,

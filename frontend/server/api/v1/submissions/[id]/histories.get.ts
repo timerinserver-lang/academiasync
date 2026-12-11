@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -16,7 +16,7 @@ export default defineEventHandler((event) => {
   if (user.role === 'STUDENT' && submission.student_id !== user.id) {
     throw forbidden('You can only view your own submission history.')
   }
-  if (user.role === 'INSTRUCTOR' && course?.instructor_id !== user.id) {
+  if (user.role === 'INSTRUCTOR' && (!course || !isCourseInstructor(course.id, user.id))) {
     throw forbidden('You can only view submission histories for your assigned courses.')
   }
 

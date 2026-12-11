@@ -1,5 +1,5 @@
 import { defineEventHandler, getQuery } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -12,7 +12,7 @@ export default defineEventHandler((event) => {
   if (user.role === 'STUDENT') {
     rows = rows.filter((e) => e.student_id === user.id)
   } else if (user.role === 'INSTRUCTOR') {
-    const myCourseIds = db.courses.filter((c) => c.instructor_id === user.id).map((c) => c.id)
+    const myCourseIds = db.courses.filter((c) => isCourseInstructor(c.id, user.id)).map((c) => c.id)
     rows = rows.filter((e) => myCourseIds.includes(e.course_id) || e.faculty_in_charge_id === user.id)
   }
 

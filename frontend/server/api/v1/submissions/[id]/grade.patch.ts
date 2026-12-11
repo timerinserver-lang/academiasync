@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId, getUserFullName } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 import type { RubricScoreInput } from '~/types'
 
@@ -15,8 +15,8 @@ export default defineEventHandler(async (event) => {
   if (!assignment) throw notFound('Associated assignment not found.')
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
-  if (user.role === 'INSTRUCTOR' && course?.instructor_id !== user.id) {
-    throw forbidden('Only the assigned course instructor or an administrator can grade submissions.')
+  if (user.role === 'INSTRUCTOR' && (!course || !isCourseInstructor(course.id, user.id))) {
+    throw forbidden('Only an assigned course instructor or an administrator can grade submissions.')
   }
 
   const body = await readBody(event)

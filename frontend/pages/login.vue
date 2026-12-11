@@ -87,13 +87,19 @@ async function quickLogin(email: string) {
     <div class="demo-box mt-4">
       <div class="text-xs fw-700 demo-title">QUICK DEMO ACCESS (Password: Password123!)</div>
       <div class="demo-btns mt-2">
-        <button type="button" class="btn btn-outline btn-sm" @click="quickLogin('student@example.com')">
+        <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('student@example.com')">
           Student (Jane)
         </button>
-        <button type="button" class="btn btn-outline btn-sm" @click="quickLogin('instructor@example.com')">
+        <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('mark@example.com')">
+          Student (Mark)
+        </button>
+        <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('instructor@example.com')">
           Instructor (Ramon)
         </button>
-        <button type="button" class="btn btn-outline btn-sm" @click="quickLogin('admin@example.com')">
+        <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('maria@example.com')">
+          Instructor (Maria)
+        </button>
+        <button type="button" class="btn btn-outline btn-sm demo-btn demo-btn-full" @click="quickLogin('admin@example.com')">
           Admin (Ana)
         </button>
       </div>
@@ -113,6 +119,8 @@ async function quickLogin(email: string) {
   border: 1px solid var(--brand-100);
   border-radius: var(--radius-md);
   padding: 0.85rem;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .demo-title {
   color: var(--brand-800);
@@ -120,10 +128,22 @@ async function quickLogin(email: string) {
 }
 .demo-btns {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
-@media (max-width: 480px) {
+.demo-btn {
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+  padding: 0.45rem 0.55rem;
+  font-size: 0.8rem;
+}
+.demo-btn-full {
+  grid-column: 1 / -1;
+}
+@media (max-width: 380px) {
   .demo-btns {
     grid-template-columns: 1fr;
   }

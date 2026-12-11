@@ -3,6 +3,7 @@ const props = defineProps<{
   open: boolean
   title: string
   subtitle?: string
+  wide?: boolean
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -18,7 +19,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 <template>
   <Teleport to="body">
     <div v-if="open" class="modal-overlay" role="dialog" aria-modal="true" :aria-label="title" @click.self="emit('close')">
-      <div class="modal-panel animate-in">
+      <div class="modal-panel animate-in" :class="{ 'is-wide': wide }">
         <div class="modal-head">
           <div>
             <h2>{{ title }}</h2>
@@ -56,6 +57,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   max-height: 90vh;
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
+}
+.modal-panel.is-wide {
+  max-width: 920px;
 }
 .modal-head {
   display: flex;

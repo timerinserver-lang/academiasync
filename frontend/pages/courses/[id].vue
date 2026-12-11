@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useAuthStore } from '~/stores/auth'
 import { useCoursesStore } from '~/stores/courses'
+import { getDefaultCoDomain, getDefaultCoWeight } from '~/utils/csuGrading'
 import type { AssignmentCategory, CourseRosterStudent, EnrollmentStatus, RosterStudentStatus } from '~/types'
 
 definePageMeta({ middleware: ['auth'] })
@@ -22,9 +23,18 @@ const tabLabels: Record<string, string> = {
   roster: 'Roster',
 }
 
+const showAssignModal = ref(false)
+
 const canManage = computed(() => {
   if (!coursesStore.current || !auth.user) return false
-  return auth.isAdmin || (auth.isInstructor && coursesStore.current.instructor_id === auth.user.id)
+  if (auth.isAdmin) return true
+  if (auth.isInstructor) {
+    return (
+      coursesStore.current.instructor_id === auth.user.id ||
+      Boolean(coursesStore.current.instructors?.some((i) => i.instructor_id === auth.user?.id))
+    )
+  }
+  return false
 })
 
 // Roster filtering, search & bulk selection
@@ -116,13 +126,21 @@ const showAssignmentModal = ref(false)
 
 const moduleForm = reactive({ title: '', summary: '', sequence_order: 1, is_published: true })
 const annForm = reactive({ title: '', content: '', is_pinned: false })
-const coForm = reactive({ co_code: '', description: '', target_pct: 60 })
+const coForm = reactive({
+  co_code: '',
+  description: '',
+  target_pct: 60,
+  weight_pct: '' as string | number,
+  po_mapping: '',
+  domain_tag: 'C/P/A',
+})
 const assignmentForm = reactive({
   title: '',
   description: '',
   co_id: 0,
   module_id: '' as string | number,
   category: 'LABORATORY' as AssignmentCategory,
+  domain_tag: 'C/P',
   max_score: 100,
   passing_score: 60,
   weight_percentage: 25,
@@ -359,15 +377,113 @@ async function submitAnnouncement() {
   }
 }
 
+const totalCoWeight = computed(() => {
+  const outcomes = coursesStore.current?.outcomes || []
+  return Number(
+    outcomes
+      .reduce(
+        (sum, co, idx) => sum + (co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length)),
+        0
+      )
+      .toFixed(2)
+  )
+})
+
+const syllabusMatrixRows = computed(() => {
+  const c = coursesStore.current
+  if (!c) return []
+  const outcomes = c.outcomes || []
+  const rows: {
+    id: number
+    co_code: string
+    co_weight_pct: number
+    title: string
+    category: string
+    task_weight_pct: number
+    final_weight_pct: number
+    max_score: number
+    domain_tag: string
+  }[] = []
+  outcomes.forEach((co, idx) => {
+    const coWeight = co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length)
+    const assigns = c.assignments.filter((a) => a.co_id === co.id)
+    for (const a of assigns) {
+      rows.push({
+        id: a.id,
+        co_code: co.co_code,
+        co_weight_pct: coWeight,
+        title: a.title,
+        category: a.category,
+        task_weight_pct: a.weight_percentage,
+        final_weight_pct:
+          a.final_weight_pct ?? Number(((coWeight * a.weight_percentage) / 100).toFixed(2)),
+        max_score: a.max_score,
+        domain_tag: a.domain_tag || co.domain_tag || getDefaultCoDomain(idx),
+      })
+    }
+  })
+  return rows
+})
+
+function prefillCsuPreset() {
+  const existingCount = coursesStore.current?.outcomes?.length || 0
+  const presets = [
+    {
+      co_code: 'CO1',
+      weight_pct: 31.25,
+      target_pct: 60,
+      domain_tag: 'C/P/A',
+      po_mapping: 'PO-1: E, PO-2: E, PO-4: E, PO-6: D',
+      description:
+        'Comprehend and Evaluate the role of database management systems in information technology applications within organizations/industry.',
+    },
+    {
+      co_code: 'CO2',
+      weight_pct: 43.75,
+      target_pct: 60,
+      domain_tag: 'C/P/A',
+      po_mapping: 'PO-1: E, PO-2: E, PO-3: E, PO-4: E, PO-6: D',
+      description:
+        'Demonstrate and Analyze an existing organization/industry process flow to design and implement a more structured database model that matches the standards based under realistic constraints and conditions.',
+    },
+    {
+      co_code: 'CO3',
+      weight_pct: 25.0,
+      target_pct: 60,
+      domain_tag: 'C/P/A',
+      po_mapping: 'PO-1: E, PO-2: E, PO-3: E, PO-4: E, PO-6: D',
+      description:
+        'Construct complex queries including subqueries and join operations, implement triggers, set user authorization & privileges for database security.',
+    },
+  ]
+  const pick = presets[Math.min(existingCount, presets.length - 1)]
+  coForm.co_code = pick.co_code
+  coForm.weight_pct = pick.weight_pct
+  coForm.target_pct = pick.target_pct
+  coForm.domain_tag = pick.domain_tag
+  coForm.po_mapping = pick.po_mapping
+  coForm.description = pick.description
+}
+
 async function submitOutcome() {
   modalErr.value = []
   submittingModal.value = true
   try {
-    await coursesStore.createOutcome(courseId.value, { ...coForm })
+    await coursesStore.createOutcome(courseId.value, {
+      co_code: coForm.co_code,
+      description: coForm.description,
+      target_pct: Number(coForm.target_pct),
+      weight_pct: coForm.weight_pct !== '' ? Number(coForm.weight_pct) : null,
+      po_mapping: coForm.po_mapping.trim() || null,
+      domain_tag: coForm.domain_tag || null,
+    })
     showCOModal.value = false
     coForm.co_code = ''
     coForm.description = ''
     coForm.target_pct = 60
+    coForm.weight_pct = ''
+    coForm.po_mapping = ''
+    coForm.domain_tag = 'C/P/A'
     toast.success('Course Outcome (CO) defined.')
   } catch (err) {
     modalErr.value = extractApiError(err)
@@ -446,10 +562,18 @@ async function submitAssignment() {
               </div>
               <div>
                 <div class="fw-700" style="color: #fff">
-                  {{ coursesStore.current.instructor_name }}
+                  {{
+                    coursesStore.current.instructors?.length
+                      ? coursesStore.current.instructors.map((i) => i.name).join(', ')
+                      : coursesStore.current.instructor_name
+                  }}
                 </div>
                 <div class="text-xs" style="color: rgba(255, 255, 255, 0.85)">
-                  Faculty-in-Charge<span v-if="coursesStore.current.instructor_title"> · {{ coursesStore.current.instructor_title }}</span>
+                  {{
+                    (coursesStore.current.instructors?.length || 1) > 1
+                      ? `${coursesStore.current.instructors?.length} Assigned Instructors`
+                      : 'Faculty-in-Charge'
+                  }}<span v-if="coursesStore.current.instructor_title"> · {{ coursesStore.current.instructor_title }}</span>
                 </div>
               </div>
             </div>
@@ -465,6 +589,14 @@ async function submitAssignment() {
               @click="handleStudentRequestEnroll"
             >
               Request Enrollment
+            </button>
+            <button
+              v-if="auth.isAdmin"
+              type="button"
+              class="btn btn-accent"
+              @click="showAssignModal = true"
+            >
+              Manage Instructors ({{ coursesStore.current.instructors?.length || 1 }})
             </button>
             <button
               v-if="canManage"
@@ -616,8 +748,13 @@ async function submitAssignment() {
       <section v-if="activeTab === 'outcomes'" class="stack">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div>
-            <h2>Course Outcomes (OBE Targets)</h2>
-            <p class="text-sm text-muted">Syllabus learning outcomes and minimum attainment thresholds.</p>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2>Course Outcomes (OBE Syllabus Targets)</h2>
+              <span v-if="coursesStore.current.outcomes.length" class="badge badge-slate">
+                Total CO Weight: {{ totalCoWeight }}%
+              </span>
+            </div>
+            <p class="text-sm text-muted">Syllabus learning outcomes, PO alignment (I/E/D), and minimum attainment thresholds.</p>
           </div>
           <button
             v-if="canManage"
@@ -632,16 +769,67 @@ async function submitAssignment() {
         <EmptyState v-if="!coursesStore.current.outcomes.length" title="No Course Outcomes defined yet" />
 
         <div v-else class="cards-grid">
-          <article v-for="co in coursesStore.current.outcomes" :key="co.id" class="card">
-            <div class="flex items-center justify-between mb-2">
-              <span class="badge badge-brand">{{ co.co_code }}</span>
+          <article v-for="(co, idx) in coursesStore.current.outcomes" :key="co.id" class="card">
+            <div class="flex items-center justify-between gap-2 flex-wrap mb-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="badge badge-brand">{{ co.co_code }}</span>
+                <span class="badge badge-slate">
+                  Weight: {{ co.weight_pct ?? getDefaultCoWeight(idx, coursesStore.current.outcomes.length) }}%
+                </span>
+                <span v-if="co.domain_tag" class="badge badge-info">{{ co.domain_tag }}</span>
+              </div>
               <span class="badge badge-accent">Target ≥ {{ co.target_pct }}%</span>
             </div>
             <p class="text-sm">{{ co.description }}</p>
-            <p class="text-xs text-muted mt-3">
+            <p v-if="co.po_mapping" class="text-xs text-muted mt-2">
+              <strong>PO Mapping:</strong> {{ co.po_mapping }}
+            </p>
+            <p class="text-xs text-muted mt-2">
               Linked to {{ pluralize(co.assignment_count || 0, 'formative assessment') }}
             </p>
           </article>
+        </div>
+
+        <!-- CSU Syllabus CO & Assessment Task Breakdown Matrix -->
+        <div v-if="syllabusMatrixRows.length" class="card mt-2">
+          <div class="card-header">
+            <div>
+              <h3>CSU Syllabus CO &amp; Assessment Task Breakdown</h3>
+              <p class="text-xs text-muted mt-1">
+                Weight distribution across Course Outcomes (F-CID-010 Domain Evaluation: C-Cognitive, P-Psychomotor, A-Affective).
+              </p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>CO</th>
+                  <th>CO Wt %</th>
+                  <th>Assessment Task</th>
+                  <th>Category</th>
+                  <th>Task Wt %</th>
+                  <th>Final Wt %</th>
+                  <th>Max Score</th>
+                  <th>C/P/A</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in syllabusMatrixRows" :key="row.id">
+                  <td class="cell-nowrap"><span class="badge badge-brand">{{ row.co_code }}</span></td>
+                  <td class="text-sm fw-700">{{ row.co_weight_pct }}%</td>
+                  <td>
+                    <NuxtLink :to="`/assignments/${row.id}`" class="fw-600 text-sm">{{ row.title }}</NuxtLink>
+                  </td>
+                  <td><StatusBadge :status="row.category" /></td>
+                  <td class="text-sm">{{ row.task_weight_pct }}%</td>
+                  <td class="text-sm fw-700">{{ row.final_weight_pct }}%</td>
+                  <td class="text-sm">{{ row.max_score }} pts</td>
+                  <td><span class="badge badge-slate">{{ row.domain_tag }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -996,6 +1184,12 @@ async function submitAssignment() {
         </form>
       </AppModal>
 
+      <AssignInstructorsModal
+        :open="showAssignModal"
+        :course="coursesStore.current"
+        @close="showAssignModal = false"
+      />
+
       <!-- MODAL: ADD MODULE -->
       <AppModal :open="showModuleModal" title="Add Course Module" @close="showModuleModal = false">
         <AlertBanner v-if="modalErr.length" type="error" :messages="modalErr" />
@@ -1030,11 +1224,29 @@ async function submitAssignment() {
       <!-- MODAL: DEFINE COURSE OUTCOME -->
       <AppModal :open="showCOModal" title="Define Course Outcome (CO)" @close="showCOModal = false">
         <AlertBanner v-if="modalErr.length" type="error" :messages="modalErr" />
+        <div v-if="(coursesStore.current?.outcomes?.length || 0) < 3" class="mb-3">
+          <button type="button" class="btn btn-outline btn-sm" @click="prefillCsuPreset">
+            Prefill CSU Syllabus Preset (CO1 31.25% / CO2 43.75% / CO3 25%)
+          </button>
+        </div>
         <form @submit.prevent="submitOutcome">
           <div class="form-grid-2">
-            <FormField v-model="coForm.co_code" name="co_code" label="CO Code" placeholder="e.g. CO4" required />
+            <FormField v-model="coForm.co_code" name="co_code" label="CO Code" placeholder="e.g. CO1" required />
             <FormField v-model="coForm.target_pct" name="target_pct" label="Target Attainment (%)" type="number" :min="1" :max="100" required />
           </div>
+          <div class="form-grid-2">
+            <FormField v-model="coForm.weight_pct" name="co_weight" label="CO Weight (%)" type="number" :min="1" :max="100" placeholder="e.g. 31.25" />
+            <div class="form-group">
+              <label for="co-domain" class="form-label">Domain Evaluation (C/P/A)</label>
+              <select id="co-domain" v-model="coForm.domain_tag" class="form-select">
+                <option value="C">C (Cognitive)</option>
+                <option value="C/P">C/P (Cognitive &amp; Psychomotor)</option>
+                <option value="C/A">C/A (Cognitive &amp; Affective)</option>
+                <option value="C/P/A">C/P/A (Cognitive, Psychomotor, Affective)</option>
+              </select>
+            </div>
+          </div>
+          <FormField v-model="coForm.po_mapping" name="co_po" label="Program Outcome (PO) Alignment (I/E/D)" placeholder="e.g. PO-1: E, PO-2: E, PO-4: E, PO-6: D" />
           <FormField v-model="coForm.description" name="co_desc" label="Intended Learning Outcome" type="textarea" required />
           <div class="flex justify-between mt-4">
             <button type="button" class="btn btn-ghost" @click="showCOModal = false">Cancel</button>
@@ -1071,8 +1283,20 @@ async function submitAssignment() {
                 <option value="ACTIVITY">Activity</option>
                 <option value="LABORATORY">Laboratory</option>
                 <option value="PROJECT">Project</option>
+                <option value="EXAM">Exam</option>
+                <option value="PRESENTATION">Presentation</option>
               </select>
             </div>
+          </div>
+
+          <div class="form-group">
+            <label for="as-domain" class="form-label">Domain Evaluation (C/P/A)</label>
+            <select id="as-domain" v-model="assignmentForm.domain_tag" class="form-select">
+              <option value="C">C (Cognitive)</option>
+              <option value="C/P">C/P (Cognitive &amp; Psychomotor)</option>
+              <option value="C/A">C/A (Cognitive &amp; Affective)</option>
+              <option value="C/A/P">C/A/P (Cognitive, Affective, Psychomotor)</option>
+            </select>
           </div>
 
           <div class="form-grid-2">

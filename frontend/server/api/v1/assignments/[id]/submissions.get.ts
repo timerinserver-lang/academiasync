@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -11,7 +11,7 @@ export default defineEventHandler((event) => {
   if (!assignment) throw notFound('Assignment not found.')
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
-  if (user.role === 'INSTRUCTOR' && course?.instructor_id !== user.id) {
+  if (user.role === 'INSTRUCTOR' && (!course || !isCourseInstructor(course.id, user.id))) {
     throw forbidden('You can only view submissions for courses you teach.')
   }
 

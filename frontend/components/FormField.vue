@@ -13,6 +13,7 @@ const props = withDefaults(
     rows?: number
     min?: number
     max?: number
+    step?: string | number
     autocomplete?: string
   }>(),
   {
@@ -80,6 +81,7 @@ function onInput(e: Event) {
       :disabled="disabled"
       :min="min"
       :max="max"
+      :step="type === 'number' ? step ?? 'any' : undefined"
       :autocomplete="autocomplete"
       :aria-invalid="Boolean(error)"
       :aria-describedby="describedBy"

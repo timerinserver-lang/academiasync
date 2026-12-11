@@ -1,6 +1,7 @@
-import { defineEventHandler, getRouterParam, readBody } from 'h3'
+import { defineEventHandler, getHeader, getRouterParam, readBody, readMultipartFormData } from 'h3'
 import { getDb, nextId, getUserFullName } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
+import { saveUploadedFile } from '~/server/utils/uploads'
 
 export default defineEventHandler(async (event) => {
   const user = requireAuth(event, ['STUDENT'])
@@ -27,11 +28,69 @@ export default defineEventHandler(async (event) => {
     throw conflict('You have already submitted work for this assignment. Use resubmission if returned.')
   }
 
-  const body = await readBody(event)
-  const content_url = String(body?.content_url || '').trim()
-  const remarks = body?.remarks ? String(body.remarks).trim() : 'Initial coursework submission.'
-  if (content_url.length < 10 || content_url.length > 5000) {
-    throw badRequest('Submission content or repository URL must be between 10 and 5000 characters.')
+  const contentType = getHeader(event, 'content-type') || ''
+  let rawContentUrl = ''
+  let rawRemarks = ''
+  const parsedAttachments: { file_name: string; file_url: string; file_type: string }[] = []
+
+  if (contentType.includes('multipart/form-data')) {
+    const parts = (await readMultipartFormData(event)) || []
+    for (const part of parts) {
+      if (part.name === 'content_url' || part.name === 'contentUrl') {
+        rawContentUrl = Buffer.from(part.data).toString('utf8')
+      } else if (part.name === 'remarks') {
+        rawRemarks = Buffer.from(part.data).toString('utf8')
+      } else if (part.name === 'attachments') {
+        try {
+          const arr = JSON.parse(Buffer.from(part.data).toString('utf8'))
+          if (Array.isArray(arr)) {
+            for (const att of arr) {
+              if (att?.file_name && att?.file_url) {
+                parsedAttachments.push({
+                  file_name: String(att.file_name).trim(),
+                  file_url: String(att.file_url).trim(),
+                  file_type: att.file_type ? String(att.file_type).trim().toUpperCase() : 'FILE',
+                })
+              }
+            }
+          }
+        } catch {
+          // ignore invalid JSON
+        }
+      } else if ((part.name === 'file' || part.name === 'files') && part.filename && part.data) {
+        const saved = saveUploadedFile(part.filename, part.type || '', Buffer.from(part.data))
+        parsedAttachments.push({
+          file_name: saved.file_name,
+          file_url: saved.file_url,
+          file_type: saved.file_type,
+        })
+      }
+    }
+  } else {
+    const body = await readBody(event)
+    rawContentUrl = String(body?.content_url ?? body?.contentUrl ?? '')
+    rawRemarks = body?.remarks ? String(body.remarks) : ''
+    const rawAttachments = Array.isArray(body?.attachments) ? body.attachments : []
+    for (const att of rawAttachments) {
+      if (att?.file_name && att?.file_url) {
+        parsedAttachments.push({
+          file_name: String(att.file_name).trim(),
+          file_url: String(att.file_url).trim(),
+          file_type: att.file_type ? String(att.file_type).trim().toUpperCase() : 'URL',
+        })
+      }
+    }
+  }
+
+  let content_url = rawContentUrl.trim()
+  const remarks = rawRemarks.trim() || 'Initial coursework submission.'
+  if (!content_url && parsedAttachments.length > 0) {
+    content_url = `Uploaded submission: ${parsedAttachments.map((a) => a.file_name).join(', ')}`
+  }
+  if (parsedAttachments.length === 0 && (content_url.length < 5 || content_url.length > 5000)) {
+    throw badRequest(
+      'Please upload at least one submission file or provide a written response / repository URL (5 to 5000 characters).'
+    )
   }
 
   const now = new Date()
@@ -55,25 +114,20 @@ export default defineEventHandler(async (event) => {
   }
   db.submissions.push(submission)
 
-  // Save attachments
-  const rawAttachments = Array.isArray(body?.attachments) ? body.attachments : []
   const attachments = []
-  for (const att of rawAttachments) {
-    if (att?.file_name && att?.file_url) {
-      const saved = {
-        id: nextId('submission_attachments'),
-        submission_id: submissionId,
-        file_name: String(att.file_name).trim(),
-        file_url: String(att.file_url).trim(),
-        file_type: att.file_type ? String(att.file_type).trim().toUpperCase() : 'URL',
-        uploaded_at: now.toISOString(),
-      }
-      db.submission_attachments.push(saved)
-      attachments.push(saved)
+  for (const att of parsedAttachments) {
+    const saved = {
+      id: nextId('submission_attachments'),
+      submission_id: submissionId,
+      file_name: att.file_name,
+      file_url: att.file_url,
+      file_type: att.file_type,
+      uploaded_at: now.toISOString(),
     }
+    db.submission_attachments.push(saved)
+    attachments.push(saved)
   }
 
-  // Append version 1 to submission_histories
   const history = {
     id: nextId('submission_histories'),
     submission_id: submissionId,

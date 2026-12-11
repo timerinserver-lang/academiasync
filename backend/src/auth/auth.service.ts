@@ -71,7 +71,7 @@ export class AuthService {
             lastName,
             institutionalId: dto.institutionalId || dto.institutional_id || null,
             department: dto.department || 'CCIS',
-            programOrTitle: dto.programOrTitle || dto.program_or_title || 'BSIT - AIEM1',
+            programOrTitle: (dto.programOrTitle || dto.program_or_title || '').trim() || null,
             contactNumber: dto.contactNumber || dto.contact_number || null,
           },
         },

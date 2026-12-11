@@ -47,5 +47,43 @@ export function useApi() {
     }
   }
 
-  return { request }
+  async function uploadFile(file: File): Promise<{
+    file_name: string
+    file_url: string
+    file_type: string
+    size: number
+  }> {
+    const formData = new FormData()
+    formData.append('file', file)
+    return await request('/submissions/upload', {
+      method: 'POST',
+      body: formData,
+    })
+  }
+
+  function resolveFileUrl(
+    fileUrl: string,
+    opts: { download?: boolean; name?: string } = {}
+  ): string {
+    if (!fileUrl) return '#'
+    if (isUploadedLocalFileUrl(fileUrl) || fileUrl.startsWith('/api/v1')) {
+      let url = fileUrl
+      if (fileUrl.startsWith('/api/v1')) {
+        const apiBase = String(config.public.apiBase || '/api/v1').replace(/\/$/, '')
+        const suffix = fileUrl.slice('/api/v1'.length)
+        url = `${apiBase}${suffix}`
+      }
+      const params: string[] = []
+      if (opts.download) params.push('download=1')
+      if (opts.name) params.push(`name=${encodeURIComponent(opts.name)}`)
+      if (params.length) {
+        url += (url.includes('?') ? '&' : '?') + params.join('&')
+      }
+      return url
+    }
+    const cleanExternal = normalizeExternalUrl(fileUrl)
+    return cleanExternal || '#'
+  }
+
+  return { request, uploadFile, resolveFileUrl }
 }
