@@ -1,5 +1,5 @@
 import { defineEventHandler, readBody } from 'h3'
-import { getDb, nextId, getUserFullName } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, createNotification } from '~/server/utils/db'
 import { requireAuth, badRequest, forbidden, notFound } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
@@ -40,6 +40,13 @@ export default defineEventHandler(async (event) => {
   db.messages.push(msg)
 
   const course = course_id ? db.courses.find((c) => c.id === course_id) : null
+  createNotification(recipient_id, {
+    type: 'MESSAGE',
+    title: subject,
+    subtitle: `From ${getUserFullName(user.id)}${course ? ` (${course.course_code})` : ''}`,
+    link: '/messages',
+  })
+
   return {
     ...msg,
     sender_name: getUserFullName(user.id),

@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
 import type {
   Role,
+  VerificationStatus,
   EnrollmentStatus,
+  FinalGradeStatus,
   AssignmentCategory,
   SubmissionStatus,
   PerformanceStatus,
@@ -14,6 +16,12 @@ export interface DbUser {
   password_hash: string
   role: Role
   is_active: boolean
+  verification_status: VerificationStatus
+  verification_proof_url?: string | null
+  verification_proof_name?: string | null
+  verification_notes?: string | null
+  verified_by_id?: number | null
+  verified_at?: string | null
   created_at: string
   updated_at: string
 }
@@ -44,6 +52,8 @@ export interface DbCourse {
   course_code: string
   title: string
   description: string | null
+  academic_term: string
+  join_code: string
   instructor_id: number
   created_at: string
   updated_at: string
@@ -95,6 +105,12 @@ export interface DbEnrollment {
   course_id: number
   faculty_in_charge_id: number | null
   enrollment_status: EnrollmentStatus
+  status_reason?: string | null
+  final_grade?: number | null
+  final_grade_status?: FinalGradeStatus | null
+  grade_remarks?: string | null
+  graded_by_id?: number | null
+  graded_at?: string | null
   enrolled_at: string
 }
 
@@ -170,6 +186,29 @@ export interface DbMessage {
   sent_at: string
 }
 
+export interface DbCourseIntervention {
+  id: number
+  enrollment_id: number
+  co_id: number
+  recorded_by_id: number
+  original_score_pct: number
+  intervention_score_pct: number
+  passed: boolean
+  remarks: string | null
+  recorded_at: string
+}
+
+export interface DbNotification {
+  id: number
+  user_id: number
+  type: string
+  title: string
+  subtitle: string | null
+  link: string | null
+  is_read: boolean
+  created_at: string
+}
+
 export interface DatabaseState {
   users: DbUser[]
   profiles: DbProfile[]
@@ -186,6 +225,8 @@ export interface DatabaseState {
   submission_attachments: DbSubmissionAttachment[]
   submission_histories: DbSubmissionHistory[]
   messages: DbMessage[]
+  course_interventions: DbCourseIntervention[]
+  notifications: DbNotification[]
   seq: Record<string, number>
 }
 
@@ -211,6 +252,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'STUDENT',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(59),
         created_at: daysAgo(60),
         updated_at: daysAgo(5),
       },
@@ -220,6 +263,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'INSTRUCTOR',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(90),
         created_at: daysAgo(90),
         updated_at: daysAgo(10),
       },
@@ -229,6 +274,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'ADMIN',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(120),
         created_at: daysAgo(120),
         updated_at: daysAgo(2),
       },
@@ -238,6 +285,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'STUDENT',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(57),
         created_at: daysAgo(58),
         updated_at: daysAgo(3),
       },
@@ -247,6 +296,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'INSTRUCTOR',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(85),
         created_at: daysAgo(85),
         updated_at: daysAgo(7),
       },
@@ -256,6 +307,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'STUDENT',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(44),
         created_at: daysAgo(45),
         updated_at: daysAgo(1),
       },
@@ -265,6 +318,8 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'STUDENT',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(39),
         created_at: daysAgo(40),
         updated_at: daysAgo(2),
       },
@@ -274,8 +329,25 @@ function createInitialDb(): DatabaseState {
         password_hash: defaultPwd,
         role: 'STUDENT',
         is_active: true,
+        verification_status: 'VERIFIED',
+        verified_at: daysAgo(34),
         created_at: daysAgo(35),
         updated_at: daysAgo(4),
+      },
+      {
+        id: 9,
+        email: 'pending@example.com',
+        password_hash: defaultPwd,
+        role: 'STUDENT',
+        is_active: true,
+        verification_status: 'PENDING_VERIFICATION',
+        verification_proof_url: '/api/v1/submissions/files/seed-student-cor.pdf',
+        verification_proof_name: 'carlo-mendoza-cor-2026.pdf',
+        verification_notes: null,
+        verified_by_id: null,
+        verified_at: null,
+        created_at: daysAgo(1),
+        updated_at: daysAgo(1),
       },
     ],
     profiles: [
@@ -361,6 +433,16 @@ function createInitialDb(): DatabaseState {
         program_or_title: 'BSCS - 3A',
         contact_number: '0917-555-0808',
       },
+      {
+        id: 9,
+        user_id: 9,
+        first_name: 'Carlo',
+        last_name: 'Mendoza',
+        institutional_id: '2026-01409',
+        department: 'CCIS',
+        program_or_title: 'BSIT - 3A',
+        contact_number: '0917-555-0909',
+      },
     ],
     refresh_tokens: [],
     courses: [
@@ -370,6 +452,8 @@ function createInitialDb(): DatabaseState {
         title: 'Application Development and Emerging Technologies',
         description:
           'Design and build full-stack, component-based web applications with RESTful APIs, normalized databases, RBAC security, and Outcomes-Based Education (OBE) assessment workflows.',
+        academic_term: 'AY 2025-2026 · 2nd Semester',
+        join_code: 'ITE18A',
         instructor_id: 2,
         created_at: daysAgo(55),
         updated_at: daysAgo(2),
@@ -380,6 +464,8 @@ function createInitialDb(): DatabaseState {
         title: 'Advanced Database Management Systems',
         description:
           'Practical study of advanced SQL queries, Database Design & Modeling (ER normalization 1NF–BCNF, schema design, views, indexing), Functions, Stored Procedures, Transaction Management & Authorization Control (triggers, RBAC, backup & recovery), distributed/cloud architectures, and NoSQL databases. (Lecture: 2 units · Lab: 1 unit · Pre-req: IS 113 · OBE Target: ≥80% of class attains ≥60% on all COs)',
+        academic_term: 'AY 2025-2026 · 2nd Semester',
+        join_code: 'IT108A',
         instructor_id: 5,
         created_at: daysAgo(50),
         updated_at: daysAgo(4),
@@ -390,6 +476,8 @@ function createInitialDb(): DatabaseState {
         title: 'Introduction to Computing',
         description:
           'Foundations of computing systems, software engineering lifecycles, networking fundamentals, and ethical digital citizenship.',
+        academic_term: 'AY 2025-2026 · 1st Semester',
+        join_code: 'IT101A',
         instructor_id: 2,
         created_at: daysAgo(48),
         updated_at: daysAgo(6),
@@ -400,6 +488,8 @@ function createInitialDb(): DatabaseState {
         title: 'Human-Computer Interaction',
         description:
           'User-centered design, WCAG 2.2 accessibility standards, design systems, prototyping, and usability testing.',
+        academic_term: 'AY 2025-2026 · 2nd Semester',
+        join_code: 'IT220A',
         instructor_id: 5,
         created_at: daysAgo(42),
         updated_at: daysAgo(5),
@@ -1302,9 +1392,32 @@ function createInitialDb(): DatabaseState {
         sent_at: daysAgo(1),
       },
     ],
+    course_interventions: [],
+    notifications: [
+      {
+        id: 1,
+        user_id: 3,
+        type: 'STUDENT_VERIFICATION',
+        title: 'New student verification request: Carlo Mendoza',
+        subtitle: 'Student ID 2026-01409 (pending@example.com) is awaiting identity verification.',
+        link: '/admin/users?filter=PENDING_VERIFICATION',
+        is_read: false,
+        created_at: daysAgo(1),
+      },
+      {
+        id: 2,
+        user_id: 1,
+        type: 'SUBMISSION_RETURNED',
+        title: 'Returned for revision: Lab 3: Nuxt 3 Client & Pinia State',
+        subtitle: 'Please attach screenshots of the Pinia course filter in action and resubmit.',
+        link: '/assignments/503',
+        is_read: false,
+        created_at: daysAgo(1),
+      },
+    ],
     seq: {
-      users: 8,
-      profiles: 8,
+      users: 9,
+      profiles: 9,
       refresh_tokens: 1,
       courses: 4,
       course_instructors: 5,
@@ -1318,6 +1431,8 @@ function createInitialDb(): DatabaseState {
       submission_attachments: 5,
       submission_histories: 14,
       messages: 4,
+      course_interventions: 0,
+      notifications: 2,
     },
   }
 }
@@ -1357,9 +1472,57 @@ export function formatUser(userId: number) {
     email: u.email,
     role: u.role,
     is_active: u.is_active,
+    verification_status: u.verification_status ?? 'VERIFIED',
+    verification_proof_url: u.verification_proof_url ?? null,
+    verification_proof_name: u.verification_proof_name ?? null,
+    verification_notes: u.verification_notes ?? null,
+    verified_at: u.verified_at ?? null,
     created_at: u.created_at,
     updated_at: u.updated_at,
     profile: p,
+  }
+}
+
+export function generateJoinCode(): string {
+  const db = getDb()
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const bytes = crypto.randomBytes(6)
+    let code = ''
+    for (let i = 0; i < 6; i++) {
+      code += alphabet[bytes[i] % alphabet.length]
+    }
+    if (!db.courses.some((c) => c.join_code === code)) return code
+  }
+  return `CRS${Date.now().toString(36).toUpperCase().slice(-5)}`
+}
+
+export function createNotification(
+  userId: number,
+  payload: { type: string; title: string; subtitle?: string | null; link?: string | null }
+) {
+  const db = getDb()
+  const item: DbNotification = {
+    id: nextId('notifications'),
+    user_id: userId,
+    type: payload.type,
+    title: payload.title,
+    subtitle: payload.subtitle ?? null,
+    link: payload.link ?? null,
+    is_read: false,
+    created_at: new Date().toISOString(),
+  }
+  db.notifications.unshift(item)
+  return item
+}
+
+export function createNotificationsForMany(
+  userIds: number[],
+  payload: { type: string; title: string; subtitle?: string | null; link?: string | null }
+) {
+  const unique = [...new Set(userIds.filter((id) => id > 0))]
+  for (const id of unique) {
+    createNotification(id, payload)
   }
 }
 

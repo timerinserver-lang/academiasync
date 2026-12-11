@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
     : Array.isArray(body?.courseIds)
       ? body.courseIds
       : []
-  const courseIds: number[] = [...new Set(rawCourseIds.map(Number).filter((id: number) => id > 0))]
+  const courseIds: number[] = [...new Set<number>(rawCourseIds.map(Number).filter((id: number) => id > 0))]
   const rawPrimaryIds = Array.isArray(body?.primary_course_ids)
     ? body.primary_course_ids
     : Array.isArray(body?.primaryCourseIds)

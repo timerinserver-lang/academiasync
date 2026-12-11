@@ -71,7 +71,11 @@ export function issueRefreshToken(userId: number): string {
   return rawToken
 }
 
-export function requireAuth(event: H3Event, allowedRoles?: Role[]) {
+export function requireAuth(
+  event: H3Event,
+  allowedRoles?: Role[],
+  opts?: { allowUnverified?: boolean }
+) {
   const authHeader = getHeader(event, 'authorization') || ''
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
   if (!token) {
@@ -114,6 +118,16 @@ export function requireAuth(event: H3Event, allowedRoles?: Role[]) {
         timestamp: new Date().toISOString(),
       },
     })
+  }
+
+  if (
+    !opts?.allowUnverified &&
+    user.role === 'STUDENT' &&
+    user.verification_status !== 'VERIFIED'
+  ) {
+    throw forbidden(
+      'Account verification pending. Please wait for an administrator to verify your student identity.'
+    )
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {

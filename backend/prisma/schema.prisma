@@ -13,6 +13,12 @@ enum UserRole {
   STUDENT
 }
 
+enum VerificationStatus {
+  VERIFIED
+  PENDING_VERIFICATION
+  REJECTED
+}
+
 enum EnrollmentStatus {
   PENDING
   APPROVED
@@ -54,6 +60,12 @@ model User {
   passwordHash          String               @map("password_hash") @db.VarChar(255)
   role                  UserRole
   isActive              Boolean              @default(true) @map("is_active")
+  verificationStatus    VerificationStatus   @default(VERIFIED) @map("verification_status")
+  verificationProofUrl  String?              @map("verification_proof_url")
+  verificationProofName String?              @map("verification_proof_name") @db.VarChar(255)
+  verificationNotes     String?              @map("verification_notes")
+  verifiedById          Int?                 @map("verified_by_id")
+  verifiedAt            DateTime?            @map("verified_at") @db.Timestamptz
   createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt             DateTime             @updatedAt @map("updated_at") @db.Timestamptz
   profile               Profile?
@@ -69,6 +81,8 @@ model User {
   histories             SubmissionHistory[]  @relation("HistoryActor")
   sentMessages          Message[]            @relation("MessageSender")
   receivedMessages      Message[]            @relation("MessageRecipient")
+  notifications         Notification[]
+  recordedInterventions CourseIntervention[] @relation("InterventionRecorder")
 
   @@map("users")
 }
@@ -105,6 +119,8 @@ model Course {
   courseCode    String               @unique @map("course_code") @db.VarChar(50)
   title         String               @db.VarChar(200)
   description   String?
+  academicTerm  String               @default("AY 2025-2026 · 2nd Semester") @map("academic_term") @db.VarChar(100)
+  joinCode      String               @unique @map("join_code") @db.VarChar(20)
   instructorId  Int                  @map("instructor_id")
   createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz
@@ -167,16 +183,17 @@ model CourseAnnouncement {
 }
 
 model CourseOutcome {
-  id          Int          @id @default(autoincrement())
-  courseId    Int          @map("course_id")
-  coCode      String       @map("co_code") @db.VarChar(20)
-  description String
-  targetPct   Decimal      @default(60.00) @map("target_pct") @db.Decimal(5, 2)
-  weightPct   Decimal?     @map("weight_pct") @db.Decimal(5, 2)
-  poMapping   String?      @map("po_mapping") @db.VarChar(200)
-  domainTag   String?      @map("domain_tag") @db.VarChar(20)
-  course      Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  assignments Assignment[]
+  id            Int                  @id @default(autoincrement())
+  courseId      Int                  @map("course_id")
+  coCode        String               @map("co_code") @db.VarChar(20)
+  description   String
+  targetPct     Decimal              @default(60.00) @map("target_pct") @db.Decimal(5, 2)
+  weightPct     Decimal?             @map("weight_pct") @db.Decimal(5, 2)
+  poMapping     String?              @map("po_mapping") @db.VarChar(200)
+  domainTag     String?              @map("domain_tag") @db.VarChar(20)
+  course        Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  assignments   Assignment[]
+  interventions CourseIntervention[]
 
   @@unique([courseId, coCode])
   @@map("course_outcomes")
@@ -188,6 +205,7 @@ model Enrollment {
   courseId          Int              @map("course_id")
   facultyInChargeId Int?             @map("faculty_in_charge_id")
   enrollmentStatus  EnrollmentStatus @default(PENDING) @map("enrollment_status")
+  statusReason      String?          @map("status_reason")
 
   finalGrade       Decimal?          @map("final_grade") @db.Decimal(3, 2)
   finalGradeStatus FinalGradeStatus? @map("final_grade_status")
@@ -197,10 +215,11 @@ model Enrollment {
 
   enrolledAt DateTime @default(now()) @map("enrolled_at") @db.Timestamptz
 
-  student         User   @relation("EnrollmentStudent", fields: [studentId], references: [id])
-  course          Course @relation(fields: [courseId], references: [id])
-  facultyInCharge User?  @relation("EnrollmentFaculty", fields: [facultyInChargeId], references: [id])
-  gradedBy        User?  @relation("EnrollmentGrader", fields: [gradedById], references: [id])
+  student         User                 @relation("EnrollmentStudent", fields: [studentId], references: [id])
+  course          Course               @relation(fields: [courseId], references: [id])
+  facultyInCharge User?                @relation("EnrollmentFaculty", fields: [facultyInChargeId], references: [id])
+  gradedBy        User?                @relation("EnrollmentGrader", fields: [gradedById], references: [id])
+  interventions   CourseIntervention[]
 
   @@unique([studentId, courseId])
   @@index([courseId, enrollmentStatus])
@@ -231,38 +250,53 @@ model Assignment {
 }
 
 model AssignmentRubric {
-  id             Int        @id @default(autoincrement())
-  assignmentId   Int        @map("assignment_id")
-  criterionTitle String     @map("criterion_title") @db.VarChar(150)
-  criterionDesc  String?    @map("criterion_desc")
-  maxPoints      Int        @map("max_points")
-  weightPct      Decimal    @map("weight_pct") @db.Decimal(5, 2)
-  assignment     Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  id               Int                     @id @default(autoincrement())
+  assignmentId     Int                     @map("assignment_id")
+  criterionTitle   String                  @map("criterion_title") @db.VarChar(150)
+  criterionDesc    String?                 @map("criterion_desc")
+  maxPoints        Int                     @map("max_points")
+  weightPct        Decimal                 @map("weight_pct") @db.Decimal(5, 2)
+  assignment       Assignment              @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  submissionScores SubmissionRubricScore[]
 
   @@map("assignment_rubrics")
 }
 
 model Submission {
-  id                Int                    @id @default(autoincrement())
-  assignmentId      Int                    @map("assignment_id")
-  studentId         Int                    @map("student_id")
-  gradedById        Int?                   @map("graded_by_id")
-  submissionStatus  SubmissionStatus       @map("submission_status")
-  contentUrl        String                 @map("content_url")
-  rawScore          Int?                   @map("raw_score")
-  percentageScore   Decimal?               @map("percentage_score") @db.Decimal(5, 2)
-  performanceStatus PerformanceStatus      @default(PENDING) @map("performance_status")
+  id                Int                     @id @default(autoincrement())
+  assignmentId      Int                     @map("assignment_id")
+  studentId         Int                     @map("student_id")
+  gradedById        Int?                    @map("graded_by_id")
+  submissionStatus  SubmissionStatus        @map("submission_status")
+  contentUrl        String                  @map("content_url")
+  rawScore          Int?                    @map("raw_score")
+  percentageScore   Decimal?                @map("percentage_score") @db.Decimal(5, 2)
+  performanceStatus PerformanceStatus       @default(PENDING) @map("performance_status")
   feedback          String?
-  submittedAt       DateTime               @default(now()) @map("submitted_at") @db.Timestamptz
-  gradedAt          DateTime?              @map("graded_at") @db.Timestamptz
-  assignment        Assignment             @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  student           User                   @relation("SubmissionStudent", fields: [studentId], references: [id])
-  gradedBy          User?                  @relation("SubmissionGrader", fields: [gradedById], references: [id])
+  submittedAt       DateTime                @default(now()) @map("submitted_at") @db.Timestamptz
+  gradedAt          DateTime?               @map("graded_at") @db.Timestamptz
+  assignment        Assignment              @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student           User                    @relation("SubmissionStudent", fields: [studentId], references: [id])
+  gradedBy          User?                   @relation("SubmissionGrader", fields: [gradedById], references: [id])
   attachments       SubmissionAttachment[]
   histories         SubmissionHistory[]
+  rubricScores      SubmissionRubricScore[]
 
   @@unique([assignmentId, studentId])
   @@map("submissions")
+}
+
+model SubmissionRubricScore {
+  id            Int              @id @default(autoincrement())
+  submissionId  Int              @map("submission_id")
+  rubricId      Int              @map("rubric_id")
+  pointsAwarded Int              @map("points_awarded")
+  comment       String?
+  submission    Submission       @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  rubric        AssignmentRubric @relation(fields: [rubricId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, rubricId])
+  @@map("submission_rubric_scores")
 }
 
 model SubmissionAttachment {
@@ -310,4 +344,37 @@ model Message {
 
   @@index([recipientId, isRead, sentAt])
   @@map("messages")
+}
+
+model CourseIntervention {
+  id                   Int           @id @default(autoincrement())
+  enrollmentId         Int           @map("enrollment_id")
+  coId                 Int           @map("co_id")
+  recordedById         Int           @map("recorded_by_id")
+  originalScorePct     Decimal       @map("original_score_pct") @db.Decimal(5, 2)
+  interventionScorePct Decimal       @map("intervention_score_pct") @db.Decimal(5, 2)
+  passed               Boolean
+  remarks              String?
+  recordedAt           DateTime      @default(now()) @map("recorded_at") @db.Timestamptz
+  enrollment           Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  outcome              CourseOutcome @relation(fields: [coId], references: [id], onDelete: Cascade)
+  recordedBy           User          @relation("InterventionRecorder", fields: [recordedById], references: [id])
+
+  @@unique([enrollmentId, coId])
+  @@map("course_interventions")
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  type      String   @db.VarChar(50)
+  title     String   @db.VarChar(200)
+  subtitle  String?
+  link      String?  @db.VarChar(255)
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
 }

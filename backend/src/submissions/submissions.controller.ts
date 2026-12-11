@@ -116,7 +116,7 @@ export class SubmissionsController {
   }
 
   @Patch(':id/grade')
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   grade(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: any,

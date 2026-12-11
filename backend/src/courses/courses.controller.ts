@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -40,6 +41,16 @@ export class CoursesController {
     @CurrentUser() actor: any,
   ) {
     return this.service.getCourseDetail(courseId, actor);
+  }
+
+  @Patch(':courseId')
+  @Roles('ADMIN', 'INSTRUCTOR')
+  updateCourse(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.updateCourse(courseId, dto, actor);
   }
 
   @Post(':courseId/instructors')
@@ -78,7 +89,7 @@ export class CoursesController {
   }
 
   @Post(':courseId/modules')
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   createModule(
     @Param('courseId', ParseIntPipe) courseId: number,
     @Body() dto: any,
@@ -87,13 +98,37 @@ export class CoursesController {
     return this.service.createModule(courseId, dto, actor);
   }
 
+  @Patch(':courseId/modules/:moduleId')
+  @Roles('INSTRUCTOR')
+  updateModule(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('moduleId', ParseIntPipe) moduleId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.updateModule(courseId, moduleId, dto, actor);
+  }
+
+  @Delete(':courseId/modules/:moduleId')
+  @Roles('INSTRUCTOR')
+  deleteModule(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('moduleId', ParseIntPipe) moduleId: number,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.deleteModule(courseId, moduleId, actor);
+  }
+
   @Get(':courseId/announcements')
-  listAnnouncements(@Param('courseId', ParseIntPipe) courseId: number) {
-    return this.service.listAnnouncements(courseId);
+  listAnnouncements(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.listAnnouncements(courseId, actor);
   }
 
   @Post(':courseId/announcements')
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   createAnnouncement(
     @Param('courseId', ParseIntPipe) courseId: number,
     @Body() dto: any,
@@ -102,19 +137,80 @@ export class CoursesController {
     return this.service.createAnnouncement(courseId, dto, actor);
   }
 
+  @Patch(':courseId/announcements/:annId')
+  @Roles('INSTRUCTOR')
+  updateAnnouncement(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('annId', ParseIntPipe) annId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.updateAnnouncement(courseId, annId, dto, actor);
+  }
+
+  @Delete(':courseId/announcements/:annId')
+  @Roles('INSTRUCTOR')
+  deleteAnnouncement(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('annId', ParseIntPipe) annId: number,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.deleteAnnouncement(courseId, annId, actor);
+  }
+
   @Get(':courseId/outcomes')
   listOutcomes(@Param('courseId', ParseIntPipe) courseId: number) {
     return this.service.listOutcomes(courseId);
   }
 
   @Post(':courseId/outcomes')
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   createOutcome(
     @Param('courseId', ParseIntPipe) courseId: number,
     @Body() dto: any,
     @CurrentUser() actor: any,
   ) {
     return this.service.createOutcome(courseId, dto, actor);
+  }
+
+  @Patch(':courseId/outcomes/:coId')
+  @Roles('INSTRUCTOR')
+  updateOutcome(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('coId', ParseIntPipe) coId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.updateOutcome(courseId, coId, dto, actor);
+  }
+
+  @Delete(':courseId/outcomes/:coId')
+  @Roles('INSTRUCTOR')
+  deleteOutcome(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Param('coId', ParseIntPipe) coId: number,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.deleteOutcome(courseId, coId, actor);
+  }
+
+  @Get(':courseId/co-attainment-matrix')
+  @Roles('INSTRUCTOR', 'ADMIN')
+  classMatrix(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.getClassCOAttainmentMatrix(courseId, actor);
+  }
+
+  @Post(':courseId/interventions')
+  @Roles('INSTRUCTOR')
+  recordIntervention(
+    @Param('courseId', ParseIntPipe) courseId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.recordIntervention(courseId, dto, actor);
   }
 
   @Get(':courseId/students/:studentId/co-attainment')

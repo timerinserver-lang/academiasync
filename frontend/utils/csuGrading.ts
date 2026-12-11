@@ -107,7 +107,12 @@ export function computeWeightedCoScore(
 }
 
 export function computeCsuGradingSummary(
-  outcomes: { co_score_pct: number | null; attained: boolean; co_weight_pct?: number }[]
+  outcomes: {
+    co_score_pct: number | null
+    attained: boolean
+    co_weight_pct?: number
+    intervention_passed?: boolean
+  }[]
 ): CsuGradingSummary {
   const scored = outcomes.filter((o) => o.co_score_pct !== null)
   if (scored.length === 0) {
@@ -140,29 +145,32 @@ export function computeCsuGradingSummary(
           (scored.reduce((sum, o) => sum + (o.co_score_pct || 0), 0) / scored.length).toFixed(2)
         )
 
-  const attainedCount = scored.filter((o) => o.attained).length
-  const unattainedCount = scored.length - attainedCount
-  const attainedRatioPct = Number(((attainedCount / scored.length) * 100).toFixed(1))
+  const rawAttainedCount = scored.filter((o) => o.attained).length
+  const effectiveAttainedCount = scored.filter((o) => o.attained || Boolean(o.intervention_passed)).length
+  const effectiveUnattainedCount = scored.length - effectiveAttainedCount
+  const hadIntervention = scored.some((o) => !o.attained && Boolean(o.intervention_passed))
+  const attainedRatioPct = Number(((effectiveAttainedCount / scored.length) * 100).toFixed(1))
   const eq = getCsuGradeEquivalent(weightedAvg)
 
-  // CSU Grading Rule 1: All COs >= target (60%)
-  if (unattainedCount === 0 && weightedAvg >= 60) {
+  // CSU Grading Rule 1: All COs >= target (or remediated via intervention) and avg >= 60%
+  if (effectiveUnattainedCount === 0 && weightedAvg >= 60) {
     return {
       weighted_average_pct: weightedAvg,
       disposition: 'PASS',
-      disposition_label: 'Pass',
-      disposition_detail:
-        'All evaluated Course Outcomes attained their target threshold (≥ 60%). Final grade follows the CSU Numerical Grade Equivalent table.',
+      disposition_label: hadIntervention ? 'Pass (After Intervention)' : 'Pass',
+      disposition_detail: hadIntervention
+        ? 'All Course Outcomes attained (including passed intervention/removal exam). Final grade retains original weighted average.'
+        : 'All evaluated Course Outcomes attained their target threshold (≥ 60%). Final grade follows the CSU Numerical Grade Equivalent table.',
       numerical_grade: eq.numerical,
       letter_grade: eq.letter,
-      descriptive_rating: eq.description,
+      descriptive_rating: hadIntervention ? `${eq.description} (Passed via Intervention)` : eq.description,
       max_grade_after_intervention: null,
       attained_ratio_pct: attainedRatioPct,
     }
   }
 
   // CSU Grading Rule 2: Average >= 60%, but at least 1 CO < target
-  if (weightedAvg >= 60 && unattainedCount >= 1) {
+  if (weightedAvg >= 60 && effectiveUnattainedCount >= 1) {
     return {
       weighted_average_pct: weightedAvg,
       disposition: 'INTERVENTION_KEEP_AVG',
@@ -177,8 +185,22 @@ export function computeCsuGradingSummary(
     }
   }
 
-  // CSU Grading Rule 3: Average < 60%, but >= 50% of COs attained
-  if (weightedAvg < 60 && attainedCount / scored.length >= 0.5) {
+  // CSU Grading Rule 3: Average < 60%, but >= 50% of COs attained originally
+  if (weightedAvg < 60 && rawAttainedCount / scored.length >= 0.5) {
+    if (effectiveUnattainedCount === 0) {
+      return {
+        weighted_average_pct: weightedAvg,
+        disposition: 'PASS',
+        disposition_label: 'Pass (After Intervention — Capped 3.00)',
+        disposition_detail:
+          'Weighted CO average was < 60%, but all remaining COs passed intervention/removal exam. Highest possible grade is capped at 3.00 (D).',
+        numerical_grade: '3.00',
+        letter_grade: 'D',
+        descriptive_rating: 'Meets minimum expectation (Passed via Intervention, Max 3.00)',
+        max_grade_after_intervention: '3.00',
+        attained_ratio_pct: attainedRatioPct,
+      }
+    }
     return {
       weighted_average_pct: weightedAvg,
       disposition: 'INTERVENTION_MAX_3_0',
@@ -206,4 +228,9 @@ export function computeCsuGradingSummary(
     max_grade_after_intervention: null,
     attained_ratio_pct: attainedRatioPct,
   }
+}
+
+export function suggestFinalGradeNumber(summary?: CsuGradingSummary | null): string {
+  if (!summary || !summary.numerical_grade) return ''
+  return summary.numerical_grade.replace('*', '')
 }

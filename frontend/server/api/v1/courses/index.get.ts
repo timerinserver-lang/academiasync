@@ -27,11 +27,10 @@ export default defineEventHandler((event) => {
           : 'UNENROLLED'
         : undefined
 
-    // Compute student's live weighted CO attainment % for enrolled courses (for CourseCard gauge)
     let co_attainment_pct: number | null = null
     let co_attained_count = 0
     const courseOutcomes = db.course_outcomes.filter((co) => co.course_id === c.id)
-    if (user.role === 'STUDENT' && enrollment_status === 'APPROVED' && courseOutcomes.length > 0) {
+    if (user.role === 'STUDENT' && enrollment_status === 'APPROVED' && courseOutcomes.length > 0 && myEnrollment) {
       const outcomeSummaries = courseOutcomes.map((co, idx) => {
         const coAssigns = db.assignments.filter((a) => a.course_id === c.id && a.co_id === co.id)
         const mapped = coAssigns.map((a) => {
@@ -47,10 +46,15 @@ export default defineEventHandler((event) => {
         })
         const co_score_pct = computeWeightedCoScore(mapped)
         const attained = co_score_pct !== null && co_score_pct >= co.target_pct
-        if (attained) co_attained_count++
+        const intv = db.course_interventions.find(
+          (iv) => iv.enrollment_id === myEnrollment.id && iv.co_id === co.id
+        )
+        const effective = attained || Boolean(intv?.passed)
+        if (effective) co_attained_count++
         return {
           co_score_pct,
           attained,
+          intervention_passed: Boolean(intv?.passed),
           co_weight_pct: co.weight_pct ?? getDefaultCoWeight(idx, courseOutcomes.length),
         }
       })
@@ -59,8 +63,16 @@ export default defineEventHandler((event) => {
         csu.weighted_average_pct !== null ? Math.round(csu.weighted_average_pct) : null
     }
 
-    return {
-      ...c,
+    const base = {
+      id: c.id,
+      course_code: c.course_code,
+      title: c.title,
+      description: c.description,
+      academic_term: c.academic_term,
+      instructor_id: c.instructor_id,
+      created_at: c.created_at,
+      updated_at: c.updated_at,
+      ...(user.role !== 'STUDENT' ? { join_code: c.join_code } : {}),
       instructor_name: getUserFullName(c.instructor_id),
       instructor_title: instructorProfile?.program_or_title || null,
       instructor_avatar: instructorProfile?.avatar_url || null,
@@ -73,6 +85,13 @@ export default defineEventHandler((event) => {
       co_attained_count,
       enrollment_status,
       enrollment_id: myEnrollment?.id ?? null,
+      status_reason: myEnrollment?.status_reason ?? null,
+      final_grade: myEnrollment?.final_grade ?? null,
+      final_grade_status: myEnrollment?.final_grade_status ?? null,
+      grade_remarks: myEnrollment?.grade_remarks ?? null,
+      graded_at: myEnrollment?.graded_at ?? null,
     }
+
+    return base
   })
 })

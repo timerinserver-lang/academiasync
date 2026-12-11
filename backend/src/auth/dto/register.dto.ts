@@ -65,4 +65,24 @@ export class RegisterDto {
   @IsOptional()
   @IsString()
   contact_number?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  verificationProofUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  verification_proof_url?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  verificationProofName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  verification_proof_name?: string;
 }

@@ -3,7 +3,7 @@ import { useAuthStore } from '~/stores/auth'
 import { useCoursesStore } from '~/stores/courses'
 import { useSubmissionsStore } from '~/stores/submissions'
 import { useMessagesStore } from '~/stores/messages'
-import type { Course } from '~/types'
+import type { Course, User } from '~/types'
 
 definePageMeta({ middleware: ['auth'] })
 
@@ -29,6 +29,9 @@ interface UpcomingItem {
 }
 
 const upcoming = ref<UpcomingItem[]>([])
+const pendingVerifications = ref<User[]>([])
+const selectedCOCourseId = ref<number>(0)
+const selectedTerm = ref<string>('ALL')
 const loading = ref(true)
 
 onMounted(async () => {
@@ -42,24 +45,43 @@ onMounted(async () => {
       request<UpcomingItem[]>('/assignments/upcoming').catch(() => []),
     ])
     upcoming.value = upcomingList
+    if (auth.isAdmin) {
+      const allUsers = await request<User[]>('/users').catch(() => [])
+      pendingVerifications.value = allUsers.filter(
+        (u) => u.role === 'STUDENT' && u.verification_status === 'PENDING_VERIFICATION'
+      )
+    }
     if (auth.isStudent && coursesStore.enrolledCourses.length && auth.user) {
-      await coursesStore.fetchCOAttainment(coursesStore.enrolledCourses[0].id, auth.user.id).catch(() => {})
+      selectedCOCourseId.value = coursesStore.enrolledCourses[0].id
+      await coursesStore.fetchCOAttainment(selectedCOCourseId.value, auth.user.id).catch(() => {})
     }
   } finally {
     loading.value = false
   }
 })
 
+async function switchCOCourse(courseId: number) {
+  if (!auth.user) return
+  selectedCOCourseId.value = courseId
+  await coursesStore.fetchCOAttainment(courseId, auth.user.id).catch(() => {})
+}
+
 const myCourses = computed(() => {
-  if (auth.isStudent) return coursesStore.enrolledCourses
-  if (auth.isInstructor) {
-    return coursesStore.courses.filter(
+  let list: Course[] = []
+  if (auth.isStudent) list = coursesStore.enrolledCourses
+  else if (auth.isInstructor) {
+    list = coursesStore.courses.filter(
       (c) =>
         c.instructor_id === auth.user?.id ||
         c.instructors?.some((i) => i.instructor_id === auth.user?.id)
     )
+  } else {
+    list = coursesStore.courses
   }
-  return coursesStore.courses
+  if (selectedTerm.value !== 'ALL') {
+    list = list.filter((c) => (c.academic_term || '') === selectedTerm.value)
+  }
+  return list
 })
 
 const pendingEnrollments = computed(() =>
@@ -97,10 +119,10 @@ function urgencyBadge(dueIso: string) {
               Track your enrolled courses, upcoming deadlines, rubric feedback, and OBE Course Outcome attainment.
             </template>
             <template v-else-if="auth.isInstructor">
-              Supervise student enrollments, publish CO-mapped assignments & rubrics, and grade submissions.
+              Supervise student enrollments, publish CO-mapped assignments &amp; rubrics, and grade submissions.
             </template>
             <template v-else>
-              Oversee system-wide courses, faculty-supervised enrollments, users, and OBE attainment audits.
+              Oversee system-wide courses, student identity verifications, instructor assignments, and OBE attainment audits.
             </template>
           </p>
         </div>
@@ -121,12 +143,27 @@ function urgencyBadge(dueIso: string) {
     </template>
 
     <template v-else>
+      <!-- Admin Pending Student Verifications Alert -->
+      <div v-if="auth.isAdmin && pendingVerifications.length > 0" class="verify-alert mb-6">
+        <div>
+          <div class="fw-700 text-sm">
+            {{ pluralize(pendingVerifications.length, 'student verification request') }} awaiting review
+          </div>
+          <p class="text-xs text-muted mt-1">
+            Newly registered students are gated until an administrator verifies their Student ID &amp; proof.
+          </p>
+        </div>
+        <NuxtLink to="/admin/users?filter=PENDING_VERIFICATION" class="btn btn-primary btn-sm">
+          Review Verification Queue →
+        </NuxtLink>
+      </div>
+
       <!-- KPI Stat Cards -->
       <section class="stats-grid" aria-label="Summary statistics">
         <StatCard
           :value="myCourses.length"
           :label="auth.isStudent ? 'Enrolled Courses' : auth.isInstructor ? 'Assigned Courses' : 'Total Courses'"
-          :sublabel="auth.isStudent ? `${coursesStore.pendingCourses.length} pending approval` : 'Active this term'"
+          :sublabel="auth.isStudent ? `${coursesStore.pendingCourses.length} pending approval` : 'Active offerings'"
           tone="brand"
         />
         <StatCard
@@ -134,6 +171,13 @@ function urgencyBadge(dueIso: string) {
           :value="todoDeadlines.length"
           label="Upcoming Deadlines"
           :sublabel="`${subStore.mine.length} total submissions`"
+          tone="warning"
+        />
+        <StatCard
+          v-else-if="auth.isAdmin"
+          :value="pendingVerifications.length"
+          label="Pending Verifications"
+          sublabel="Student identity queue"
           tone="warning"
         />
         <StatCard
@@ -154,7 +198,7 @@ function urgencyBadge(dueIso: string) {
           v-else
           :value="ungradedSubmissions.length"
           label="Submissions to Grade"
-          sublabel="Across assigned courses"
+          sublabel="Across courses"
           tone="accent"
         />
         <StatCard
@@ -169,15 +213,26 @@ function urgencyBadge(dueIso: string) {
         <!-- Main Column -->
         <div class="stack">
           <div>
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
               <h2>{{ auth.isStudent ? 'My Enrolled Courses' : auth.isInstructor ? 'Courses I Teach' : 'All Courses' }}</h2>
-              <NuxtLink to="/courses" class="text-sm fw-600">View all →</NuxtLink>
+              <div class="flex items-center gap-2 flex-wrap">
+                <select
+                  v-if="coursesStore.availableTerms.length > 1"
+                  v-model="selectedTerm"
+                  aria-label="Filter courses by term"
+                  class="form-select term-mini"
+                >
+                  <option value="ALL">All Terms</option>
+                  <option v-for="t in coursesStore.availableTerms" :key="t" :value="t">{{ t }}</option>
+                </select>
+                <NuxtLink to="/courses" class="text-sm fw-600">View all →</NuxtLink>
+              </div>
             </div>
 
             <EmptyState
               v-if="!myCourses.length"
               title="No active courses yet"
-              :description="auth.isStudent ? 'Browse the course catalogue to request enrollment.' : 'Create your first course to get started.'"
+              :description="auth.isStudent ? 'Browse the course catalogue or enter a Course Join Code to get started.' : 'Create your first course to get started.'"
             >
               <template #action>
                 <NuxtLink to="/courses" class="btn btn-primary btn-sm">Go to Courses</NuxtLink>
@@ -199,7 +254,7 @@ function urgencyBadge(dueIso: string) {
           <div v-if="auth.isAdmin && coursesStore.courses.length" class="card">
             <div class="card-header">
               <div>
-                <h3>All Courses & Assigned Instructors</h3>
+                <h3>All Courses &amp; Assigned Instructors</h3>
                 <p class="text-xs text-muted mt-1">Assign primary faculty-in-charge and co-instructors across courses.</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap">
@@ -253,9 +308,21 @@ function urgencyBadge(dueIso: string) {
             @close="assignTarget = null"
           />
 
-          <!-- Student Live CO Attainment Preview -->
-          <div v-if="auth.isStudent && coursesStore.coAttainment" class="card">
-            <COAttainmentPanel :attainment="coursesStore.coAttainment" />
+          <!-- Student Live CO Attainment Preview with Multi-Course Switcher -->
+          <div v-if="auth.isStudent && coursesStore.enrolledCourses.length" class="card">
+            <div v-if="coursesStore.enrolledCourses.length > 1" class="flex flex-wrap gap-2 mb-4">
+              <button
+                v-for="ec in coursesStore.enrolledCourses"
+                :key="ec.id"
+                type="button"
+                class="pill-btn"
+                :class="{ active: selectedCOCourseId === ec.id }"
+                @click="switchCOCourse(ec.id)"
+              >
+                {{ ec.course_code }}
+              </button>
+            </div>
+            <COAttainmentPanel v-if="coursesStore.coAttainment" :attainment="coursesStore.coAttainment" />
           </div>
         </div>
 
@@ -357,6 +424,39 @@ function urgencyBadge(dueIso: string) {
 </template>
 
 <style scoped>
+.verify-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 1rem 1.25rem;
+  background: var(--warning-bg);
+  border: 1.5px solid var(--warning-border);
+  border-radius: var(--radius-lg);
+}
+.term-mini {
+  min-height: 34px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.82rem;
+  width: auto;
+}
+.pill-btn {
+  min-height: 34px;
+  padding: 0.25rem 0.8rem;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pill-btn.active {
+  background: var(--brand-700);
+  border-color: var(--brand-700);
+  color: #ffffff;
+}
 .courses-2col {
   display: grid;
   grid-template-columns: 1fr;

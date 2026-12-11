@@ -1,6 +1,7 @@
 // Shared Domain Types matching the 14-table AcademiaSync Backend Schema
 
 export type Role = 'ADMIN' | 'INSTRUCTOR' | 'STUDENT'
+export type VerificationStatus = 'VERIFIED' | 'PENDING_VERIFICATION' | 'REJECTED'
 export type EnrollmentStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'DROPPED' | 'WITHDRAWN'
 export type RosterStudentStatus = 'APPROVED' | 'PENDING' | 'REJECTED' | 'DROPPED' | 'WITHDRAWN' | 'UNENROLLED'
 export type FinalGradeStatus = 'INC' | 'GRADED'
@@ -21,6 +22,11 @@ export interface User {
   email: string
   role: Role
   is_active: boolean
+  verification_status: VerificationStatus
+  verification_proof_url?: string | null
+  verification_proof_name?: string | null
+  verification_notes?: string | null
+  verified_at?: string | null
   created_at: string
   updated_at: string
   profile: Profile
@@ -70,6 +76,8 @@ export interface Course {
   course_code: string
   title: string
   description: string | null
+  academic_term?: string | null
+  join_code?: string | null
   instructor_id: number
   instructor_name?: string
   instructor_title?: string | null
@@ -85,9 +93,11 @@ export interface Course {
   co_attained_count?: number
   enrollment_status?: RosterStudentStatus
   enrollment_id?: number | null
+  status_reason?: string | null
   final_grade?: number | null
   final_grade_status?: FinalGradeStatus | null
   grade_remarks?: string | null
+  graded_at?: string | null
 }
 
 // 5. course_modules
@@ -134,7 +144,13 @@ export interface Enrollment {
   course_id: number
   faculty_in_charge_id: number | null
   enrollment_status: EnrollmentStatus
+  status_reason?: string | null
   enrolled_at: string
+  final_grade?: number | null
+  final_grade_status?: FinalGradeStatus | null
+  grade_remarks?: string | null
+  graded_by_id?: number | null
+  graded_at?: string | null
   student_name?: string
   student_email?: string
   student_institutional_id?: string | null
@@ -142,6 +158,7 @@ export interface Enrollment {
   course_code?: string
   course_title?: string
   faculty_name?: string | null
+  graded_by_name?: string | null
 }
 
 // Enriched roster item including UNENROLLED students with explicit status
@@ -157,11 +174,13 @@ export interface CourseRosterStudent {
   status: RosterStudentStatus
   status_label: string
   status_note: string
+  status_reason?: string | null
   enrolled_at: string | null
   faculty_in_charge_name: string | null
   final_grade?: number | null
   final_grade_status?: FinalGradeStatus | null
   grade_remarks?: string | null
+  graded_at?: string | null
 }
 
 // 9. assignments
@@ -281,6 +300,19 @@ export interface Message {
   course_code?: string | null
 }
 
+export interface CourseIntervention {
+  id: number
+  enrollment_id: number
+  co_id: number
+  recorded_by_id: number
+  recorded_by_name?: string
+  original_score_pct: number
+  intervention_score_pct: number
+  passed: boolean
+  remarks: string | null
+  recorded_at: string
+}
+
 // Course Outcome Attainment Summary
 export interface COAttainmentItem {
   co_id: number
@@ -294,6 +326,8 @@ export interface COAttainmentItem {
   co_score_pct: number | null
   target_pct: number
   attained: boolean
+  effective_attained?: boolean
+  intervention?: CourseIntervention | null
   graded_count: number
   total_assignments: number
   assignments: {
@@ -327,13 +361,66 @@ export interface StudentCOAttainment {
   course_id: number
   course_code: string
   course_title: string
+  enrollment_id?: number | null
   student_id: number
   student_name: string
   overall_attainment_pct: number | null
   attained_count: number
   total_outcomes: number
+  graded_tasks_count?: number
+  total_tasks_count?: number
+  final_grade?: number | null
+  final_grade_status?: FinalGradeStatus | null
+  grade_remarks?: string | null
+  graded_at?: string | null
   csu_grading?: CsuGradingSummary
   outcomes: COAttainmentItem[]
+}
+
+export interface ClassCOAttainmentRow {
+  enrollment_id: number
+  student_id: number
+  student_name: string
+  institutional_id: string | null
+  program_or_title: string | null
+  outcomes: {
+    co_id: number
+    co_code: string
+    co_score_pct: number | null
+    target_pct: number
+    attained: boolean
+    effective_attained: boolean
+    intervention: CourseIntervention | null
+  }[]
+  weighted_average_pct: number | null
+  attained_count: number
+  total_outcomes: number
+  graded_tasks_count: number
+  total_tasks_count: number
+  csu_grading: CsuGradingSummary
+  final_grade: number | null
+  final_grade_status: FinalGradeStatus | null
+  grade_remarks: string | null
+}
+
+export interface ClassCOAttainmentMatrix {
+  course_id: number
+  course_code: string
+  course_title: string
+  academic_term?: string | null
+  outcomes: { id: number; co_code: string; target_pct: number; weight_pct: number }[]
+  rows: ClassCOAttainmentRow[]
+}
+
+export interface AppNotification {
+  id: number
+  user_id: number
+  type: string
+  title: string
+  subtitle: string | null
+  link: string | null
+  is_read: boolean
+  created_at: string
 }
 
 export interface AuthResponse {

@@ -1,19 +1,19 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor, createNotification } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['INSTRUCTOR'])
   const id = Number(getRouterParam(event, 'id'))
   const db = getDb()
 
-  const enr = db.enrollments.find((e) => e.id === id) as any
+  const enr = db.enrollments.find((e) => e.id === id)
   if (!enr) throw notFound('Enrollment record not found.')
 
   const course = db.courses.find((c) => c.id === enr.course_id)
   if (!course) throw notFound('Associated course not found.')
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(course.id, user.id)) {
-    throw forbidden('Only an assigned course instructor or an administrator can record a final grade.')
+  if (!isCourseInstructor(course.id, user.id)) {
+    throw forbidden('Only an assigned course instructor can record a final grade.')
   }
   if (enr.enrollment_status !== 'APPROVED') {
     throw badRequest('Final grades can only be recorded for APPROVED enrollments.')
@@ -24,14 +24,20 @@ export default defineEventHandler(async (event) => {
   const rawGrade = body?.finalGrade ?? body?.final_grade
   const remarks = body?.gradeRemarks ?? body?.grade_remarks ?? null
 
-  if (!['GRADED', 'INC'].includes(status)) {
+  if (status !== 'GRADED' && status !== 'INC') {
     throw badRequest('status must be GRADED or INC.')
   }
 
   let finalGrade: number | null = null
   if (status === 'GRADED') {
     finalGrade = Number(rawGrade)
-    if (rawGrade === undefined || rawGrade === null || Number.isNaN(finalGrade) || finalGrade < 1.0 || finalGrade > 5.0) {
+    if (
+      rawGrade === undefined ||
+      rawGrade === null ||
+      Number.isNaN(finalGrade) ||
+      finalGrade < 1.0 ||
+      finalGrade > 5.0
+    ) {
       throw badRequest('A numerical final grade between 1.00 and 5.00 is required for GRADED.')
     }
   } else if (rawGrade !== undefined && rawGrade !== null && rawGrade !== '') {
@@ -43,6 +49,16 @@ export default defineEventHandler(async (event) => {
   enr.grade_remarks = remarks ? String(remarks).trim() : null
   enr.graded_by_id = user.id
   enr.graded_at = new Date().toISOString()
+
+  createNotification(enr.student_id, {
+    type: 'FINAL_GRADE',
+    title: `${course.course_code}: Official Final Grade Recorded`,
+    subtitle:
+      status === 'GRADED'
+        ? `Final Grade: ${Number(finalGrade).toFixed(2)}`
+        : 'Status: INC (Incomplete)',
+    link: `/courses/${course.id}?tab=attainment`,
+  })
 
   return {
     ...enr,

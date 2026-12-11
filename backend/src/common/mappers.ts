@@ -28,6 +28,11 @@ export function mapUser(u: any) {
     email: u.email,
     role: u.role,
     is_active: u.isActive,
+    verification_status: u.verificationStatus ?? 'VERIFIED',
+    verification_proof_url: u.verificationProofUrl ?? null,
+    verification_proof_name: u.verificationProofName ?? null,
+    verification_notes: u.verificationNotes ?? null,
+    verified_at: u.verifiedAt ?? null,
     created_at: u.createdAt,
     updated_at: u.updatedAt,
     profile: u.profile

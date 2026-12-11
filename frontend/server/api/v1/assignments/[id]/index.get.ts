@@ -1,6 +1,6 @@
 import { defineEventHandler, getRouterParam } from 'h3'
 import { getDb, getUserFullName } from '~/server/utils/db'
-import { requireAuth, notFound } from '~/server/utils/auth'
+import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
   const user = requireAuth(event)
@@ -9,6 +9,15 @@ export default defineEventHandler((event) => {
 
   const assignment = db.assignments.find((a) => a.id === id)
   if (!assignment) throw notFound('Assignment not found.')
+
+  if (user.role === 'STUDENT') {
+    const enr = db.enrollments.find(
+      (e) => e.course_id === assignment.course_id && e.student_id === user.id
+    )
+    if (!enr || enr.enrollment_status !== 'APPROVED') {
+      throw forbidden('You must have an APPROVED enrollment in this course to view this assignment.')
+    }
+  }
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
   const co = db.course_outcomes.find((c) => c.id === assignment.co_id)

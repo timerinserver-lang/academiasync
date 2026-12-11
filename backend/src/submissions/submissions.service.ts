@@ -6,12 +6,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { fullNameOf } from '../common/mappers';
 import { toUploadedFileMeta } from './multer.config';
 
 @Injectable()
 export class SubmissionsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+  ) {}
 
   private mapSubmission(s: any) {
     return {
@@ -25,6 +29,13 @@ export class SubmissionsService {
       percentage_score: s.percentageScore ? Number(s.percentageScore) : null,
       performance_status: s.performanceStatus,
       feedback: s.feedback,
+      rubric_scores: (s.rubricScores || []).map((rs: any) => ({
+        rubric_id: rs.rubricId,
+        criterion_title: rs.rubric?.criterionTitle,
+        max_points: rs.rubric?.maxPoints,
+        points_awarded: rs.pointsAwarded,
+        comment: rs.comment ?? undefined,
+      })),
       submitted_at: s.submittedAt,
       graded_at: s.gradedAt,
       student_name: s.student ? fullNameOf(s.student) : undefined,
@@ -120,6 +131,7 @@ export class SubmissionsService {
         gradedBy: { include: { profile: true } },
         assignment: { include: { course: true, outcome: true } },
         attachments: true,
+        rubricScores: { include: { rubric: true } },
       },
       orderBy: { submittedAt: 'desc' },
     });
@@ -145,6 +157,7 @@ export class SubmissionsService {
         gradedBy: { include: { profile: true } },
         assignment: { include: { course: true, outcome: true } },
         attachments: true,
+        rubricScores: { include: { rubric: true } },
         histories: {
           include: { actedBy: { include: { profile: true } } },
           orderBy: { versionNumber: 'asc' },
@@ -350,8 +363,8 @@ export class SubmissionsService {
     const isAssigned =
       sub.assignment.course.instructorId === actor.sub ||
       sub.assignment.course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
-      throw new ForbiddenException('Only an assigned course instructor or an administrator can grade.');
+    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
+      throw new ForbiddenException('Only an assigned course instructor can grade submissions.');
     }
 
     const action = String(dto.submissionStatus || dto.submission_status || 'GRADED').toUpperCase();
@@ -382,28 +395,42 @@ export class SubmissionsService {
           student: { include: { profile: true } },
           gradedBy: { include: { profile: true } },
           attachments: true,
+          rubricScores: { include: { rubric: true } },
           histories: {
             include: { actedBy: { include: { profile: true } } },
             orderBy: { versionNumber: 'asc' },
           },
         },
       });
+      await this.notifications.create(sub.studentId, {
+        type: 'SUBMISSION_RETURNED',
+        title: `Returned for revision: ${sub.assignment.title}`,
+        subtitle: feedback,
+        link: `/assignments/${sub.assignmentId}`,
+      });
       return this.mapSubmission(updated);
     }
 
     let rawScore: number;
-    const rubricScores = Array.isArray(dto.rubric_scores || dto.rubricScores)
+    const rubricScoresInput = Array.isArray(dto.rubric_scores || dto.rubricScores)
       ? dto.rubric_scores || dto.rubricScores
       : [];
-    if (rubricScores.length > 0 && sub.assignment.rubrics.length > 0) {
+    const rubricRowsToSave: { rubricId: number; pointsAwarded: number; comment: string | null }[] = [];
+
+    if (rubricScoresInput.length > 0 && sub.assignment.rubrics.length > 0) {
       let sum = 0;
       for (const r of sub.assignment.rubrics) {
-        const entry = rubricScores.find((x: any) => Number(x.rubric_id ?? x.rubricId) === r.id);
+        const entry = rubricScoresInput.find((x: any) => Number(x.rubric_id ?? x.rubricId) === r.id);
         const pts = entry ? Number(entry.points_awarded ?? entry.pointsAwarded ?? 0) : 0;
         if (Number.isNaN(pts) || pts < 0 || pts > r.maxPoints) {
           throw new BadRequestException(`"${r.criterionTitle}" score must be between 0 and ${r.maxPoints}.`);
         }
         sum += pts;
+        rubricRowsToSave.push({
+          rubricId: r.id,
+          pointsAwarded: Math.round(pts),
+          comment: entry?.comment ? String(entry.comment).trim() : null,
+        });
       }
       rawScore = Math.round(sum);
     } else {
@@ -417,37 +444,58 @@ export class SubmissionsService {
     const percentageScore = Number(((rawScore / sub.assignment.maxScore) * 100).toFixed(2));
     const performanceStatus = rawScore >= sub.assignment.passingScore ? 'PASSED' : 'NEEDS_IMPROVEMENT';
 
-    const updated = await this.prisma.submission.update({
-      where: { id },
-      data: {
-        rawScore,
-        percentageScore,
-        performanceStatus,
-        submissionStatus: 'GRADED',
-        feedback,
-        gradedById: actor.sub,
-        gradedAt: new Date(),
-        histories: {
-          create: {
-            actedById: actor.sub,
-            versionNumber: sub.histories.length + 1,
-            statusSnapshot: 'GRADED',
-            contentUrlSnapshot: sub.contentUrl,
-            scoreSnapshot: rawScore,
-            remarks: feedback || `Graded ${rawScore}/${sub.assignment.maxScore} (${percentageScore}%).`,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (rubricRowsToSave.length > 0) {
+        await tx.submissionRubricScore.deleteMany({ where: { submissionId: id } });
+      }
+      return tx.submission.update({
+        where: { id },
+        data: {
+          rawScore,
+          percentageScore,
+          performanceStatus,
+          submissionStatus: 'GRADED',
+          feedback,
+          gradedById: actor.sub,
+          gradedAt: new Date(),
+          ...(rubricRowsToSave.length > 0
+            ? {
+                rubricScores: {
+                  create: rubricRowsToSave,
+                },
+              }
+            : {}),
+          histories: {
+            create: {
+              actedById: actor.sub,
+              versionNumber: sub.histories.length + 1,
+              statusSnapshot: 'GRADED',
+              contentUrlSnapshot: sub.contentUrl,
+              scoreSnapshot: rawScore,
+              remarks: feedback || `Graded ${rawScore}/${sub.assignment.maxScore} (${percentageScore}%).`,
+            },
           },
         },
-      },
-      include: {
-        student: { include: { profile: true } },
-        gradedBy: { include: { profile: true } },
-        attachments: true,
-        histories: {
-          include: { actedBy: { include: { profile: true } } },
-          orderBy: { versionNumber: 'asc' },
+        include: {
+          student: { include: { profile: true } },
+          gradedBy: { include: { profile: true } },
+          attachments: true,
+          rubricScores: { include: { rubric: true } },
+          histories: {
+            include: { actedBy: { include: { profile: true } } },
+            orderBy: { versionNumber: 'asc' },
+          },
         },
-      },
+      });
     });
+
+    await this.notifications.create(sub.studentId, {
+      type: 'SUBMISSION_GRADED',
+      title: `Graded: ${sub.assignment.title}`,
+      subtitle: `${rawScore}/${sub.assignment.maxScore} (${percentageScore}%) · ${performanceStatus}`,
+      link: `/assignments/${sub.assignmentId}`,
+    });
+
     return this.mapSubmission(updated);
   }
 }

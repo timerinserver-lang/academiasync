@@ -6,11 +6,15 @@ import {
 } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { mapUser } from '../common/mappers';
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+  ) {}
 
   async list(role?: string, actor?: any) {
     const where: any = role ? { role: role.toUpperCase() } : {};
@@ -177,6 +181,15 @@ export class UsersService {
     if (await this.prisma.user.findUnique({ where: { email } })) {
       throw new ConflictException('Email is already registered.');
     }
+    const instId = (dto.institutionalId || dto.institutional_id || '').trim() || null;
+    if (instId) {
+      const existingId = await this.prisma.profile.findFirst({
+        where: { institutionalId: { equals: instId, mode: 'insensitive' } },
+      });
+      if (existingId) {
+        throw new ConflictException(`Institutional ID "${instId}" is already in use.`);
+      }
+    }
     const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
     const created = await this.prisma.user.create({
       data: {
@@ -184,11 +197,13 @@ export class UsersService {
         passwordHash,
         role: dto.role,
         isActive: true,
+        verificationStatus: 'VERIFIED',
+        verifiedAt: new Date(),
         profile: {
           create: {
             firstName: dto.firstName || dto.first_name || 'User',
             lastName: dto.lastName || dto.last_name || '',
-            institutionalId: dto.institutionalId || dto.institutional_id || null,
+            institutionalId: instId,
             department: dto.department || 'CCIS',
             programOrTitle: dto.programOrTitle || dto.program_or_title || null,
             contactNumber: dto.contactNumber || dto.contact_number || null,
@@ -210,6 +225,135 @@ export class UsersService {
       };
     }
     return mapUser(created);
+  }
+
+  async updateUser(userId: number, dto: any, actor: any) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true },
+    });
+    if (!user) throw new NotFoundException('User not found.');
+
+    const nextActive =
+      dto.is_active !== undefined
+        ? Boolean(dto.is_active)
+        : dto.isActive !== undefined
+          ? Boolean(dto.isActive)
+          : user.isActive;
+    if (userId === actor.sub && !nextActive) {
+      throw new BadRequestException('You cannot deactivate your own administrator account.');
+    }
+
+    const nextRole = dto.role ? String(dto.role).toUpperCase() : user.role;
+    if (!['ADMIN', 'INSTRUCTOR', 'STUDENT'].includes(nextRole)) {
+      throw new BadRequestException('Invalid role.');
+    }
+
+    const instId =
+      dto.institutional_id !== undefined || dto.institutionalId !== undefined
+        ? String(dto.institutional_id ?? dto.institutionalId ?? '').trim() || null
+        : user.profile?.institutionalId ?? null;
+    if (instId) {
+      const conflictId = await this.prisma.profile.findFirst({
+        where: {
+          institutionalId: { equals: instId, mode: 'insensitive' },
+          userId: { not: userId },
+        },
+      });
+      if (conflictId) {
+        throw new ConflictException(`Institutional ID "${instId}" is already assigned to another user.`);
+      }
+    }
+
+    let passwordHash: string | undefined;
+    if (dto.password && String(dto.password).trim().length > 0) {
+      const pwd = String(dto.password);
+      if (pwd.length < 8 || !/[A-Z]/.test(pwd) || !/[0-9]/.test(pwd)) {
+        throw new BadRequestException(
+          'Password must be at least 8 characters with one uppercase letter and one number.',
+        );
+      }
+      passwordHash = await argon2.hash(pwd, { type: argon2.argon2id });
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          role: nextRole as any,
+          isActive: nextActive,
+          ...(passwordHash ? { passwordHash } : {}),
+        },
+      });
+      if (!nextActive) {
+        await tx.refreshToken.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+      await tx.profile.update({
+        where: { userId },
+        data: {
+          firstName: dto.first_name ?? dto.firstName ?? user.profile?.firstName,
+          lastName: dto.last_name ?? dto.lastName ?? user.profile?.lastName,
+          institutionalId: instId,
+          department: dto.department !== undefined ? dto.department : user.profile?.department,
+          programOrTitle:
+            dto.program_or_title ?? dto.programOrTitle ?? user.profile?.programOrTitle,
+          contactNumber:
+            dto.contact_number ?? dto.contactNumber ?? user.profile?.contactNumber,
+        },
+      });
+    });
+
+    const refreshed = await this.list(undefined, actor);
+    return refreshed.find((u) => u.id === userId) || this.getProfile(userId);
+  }
+
+  async verifyStudent(userId: number, dto: any, actor: any) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true },
+    });
+    if (!user) throw new NotFoundException('User not found.');
+    if (user.role !== 'STUDENT') {
+      throw new BadRequestException('Only student accounts require identity verification.');
+    }
+
+    const status = String(dto.status || '').toUpperCase();
+    if (!['VERIFIED', 'REJECTED'].includes(status)) {
+      throw new BadRequestException('Verification status must be VERIFIED or REJECTED.');
+    }
+    const notes = dto.notes ? String(dto.notes).trim() : null;
+    if (status === 'REJECTED' && (!notes || notes.length < 3)) {
+      throw new BadRequestException('Please provide a reason when rejecting a student verification.');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        verificationStatus: status as any,
+        verificationNotes: notes,
+        verifiedById: actor.sub,
+        verifiedAt: new Date(),
+      },
+      include: { profile: true },
+    });
+
+    await this.notifications.create(userId, {
+      type: 'VERIFICATION_RESULT',
+      title:
+        status === 'VERIFIED'
+          ? 'Your student identity has been verified!'
+          : 'Student identity verification requires updates',
+      subtitle:
+        status === 'VERIFIED'
+          ? 'You can now browse courses, join with a course code, and message faculty.'
+          : notes,
+      link: status === 'VERIFIED' ? '/courses' : '/pending-verification',
+    });
+
+    return mapUser(updated);
   }
 
   async getProfile(id: number) {

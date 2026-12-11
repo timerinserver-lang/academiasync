@@ -5,11 +5,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { fullNameOf } from '../common/mappers';
 
 @Injectable()
 export class MessagesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+  ) {}
 
   private mapMessage(m: any) {
     return {
@@ -66,6 +70,12 @@ export class MessagesService {
         recipient: { include: { profile: true } },
         course: true,
       },
+    });
+    await this.notifications.create(recipientId, {
+      type: 'MESSAGE',
+      title: subject,
+      subtitle: `From ${fullNameOf(created.sender)}${created.course ? ` (${created.course.courseCode})` : ''}`,
+      link: '/messages',
     });
     return this.mapMessage(created);
   }

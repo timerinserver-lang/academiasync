@@ -5,4 +5,10 @@ export default defineNuxtRouteMiddleware((to) => {
   if (!auth.isAuthenticated) {
     return navigateTo({ path: '/login', query: { redirect: to.fullPath } })
   }
+  if (!auth.isVerified && to.path !== '/pending-verification') {
+    return navigateTo('/pending-verification')
+  }
+  if (auth.isVerified && to.path === '/pending-verification') {
+    return navigateTo('/dashboard')
+  }
 })

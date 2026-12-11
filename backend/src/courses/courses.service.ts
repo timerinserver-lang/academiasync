@@ -5,7 +5,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { avatarForEmail, fullNameOf } from '../common/mappers';
 import {
   computeCsuGradingSummary,
@@ -14,9 +16,27 @@ import {
   getDefaultCoWeight,
 } from '../common/csu-grading.util';
 
+const JOIN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
 @Injectable()
 export class CoursesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+  ) {}
+
+  private async generateUniqueJoinCode(): Promise<string> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const bytes = randomBytes(6);
+      let code = '';
+      for (let i = 0; i < 6; i++) {
+        code += JOIN_ALPHABET[bytes[i] % JOIN_ALPHABET.length];
+      }
+      const exists = await this.prisma.course.findUnique({ where: { joinCode: code } });
+      if (!exists) return code;
+    }
+    return `CRS${Date.now().toString(36).toUpperCase().slice(-5)}`;
+  }
 
   private mapBridgeInstructors(rows: any[] = []) {
     return rows
@@ -36,21 +56,144 @@ export class CoursesService {
       }));
   }
 
-  private async ensureCourseManager(courseId: number, actor: any) {
+  private async ensureCourseInstructor(courseId: number, actor: any) {
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
       include: { instructors: true },
     });
     if (!course) throw new NotFoundException('Course not found.');
+    if (actor.role !== 'INSTRUCTOR') {
+      throw new ForbiddenException(
+        'Academic delivery and grading are restricted to assigned course instructors; administrators operate in governance and read-only audit mode.',
+      );
+    }
     const isAssigned =
       course.instructorId === actor.sub ||
       course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
-      throw new ForbiddenException(
-        'Only an assigned course instructor or an administrator can manage this course.',
-      );
+    if (!isAssigned) {
+      throw new ForbiddenException('You are not an assigned instructor for this course.');
     }
     return course;
+  }
+
+  private async ensureCourseViewer(courseId: number, actor: any) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { instructors: true },
+    });
+    if (!course) throw new NotFoundException('Course not found.');
+    if (actor.role === 'STUDENT') {
+      const enr = await this.prisma.enrollment.findUnique({
+        where: { studentId_courseId: { studentId: actor.sub, courseId } },
+      });
+      if (!enr || enr.enrollmentStatus !== 'APPROVED') {
+        throw new ForbiddenException(
+          'You must have an APPROVED enrollment in this course to access course materials.',
+        );
+      }
+    }
+    return course;
+  }
+
+  private computeStudentOutcomes(
+    outcomes: any[],
+    assignmentsByCo: Map<number, any[]>,
+    interventionsByCo: Map<number, any>,
+    submissionsByAssignment: Map<number, any>,
+  ) {
+    let graded_tasks_count = 0;
+    let total_tasks_count = 0;
+
+    const mappedOutcomes = outcomes.map((co, idx) => {
+      let points_earned = 0;
+      let points_possible = 0;
+      let graded_count = 0;
+      const co_weight_pct =
+        co.weightPct !== null && co.weightPct !== undefined
+          ? Number(co.weightPct)
+          : getDefaultCoWeight(idx, outcomes.length);
+      const domain_tag = co.domainTag || getDefaultCoDomain(idx);
+      const coAssignments = assignmentsByCo.get(co.id) || [];
+      total_tasks_count += coAssignments.length;
+
+      const assignments = coAssignments.map((a) => {
+        const sub = submissionsByAssignment.get(a.id);
+        if (sub && sub.submissionStatus === 'GRADED' && sub.rawScore !== null) {
+          points_earned += sub.rawScore;
+          points_possible += a.maxScore;
+          graded_count++;
+          graded_tasks_count++;
+        }
+        return {
+          id: a.id,
+          title: a.title,
+          category: a.category,
+          weight_percentage: Number(a.weightPercentage),
+          final_weight_pct: Number(((co_weight_pct * Number(a.weightPercentage)) / 100).toFixed(2)),
+          domain_tag: a.domainTag || domain_tag,
+          raw_score: sub?.rawScore ?? null,
+          max_score: a.maxScore,
+          percentage_score: sub?.percentageScore ? Number(sub.percentageScore) : null,
+          submission_status: sub ? sub.submissionStatus : 'NOT_SUBMITTED',
+          performance_status: sub ? sub.performanceStatus : 'PENDING',
+        };
+      });
+
+      const co_score_pct = computeWeightedCoScore(assignments);
+      const target_pct = Number(co.targetPct);
+      const attained = co_score_pct !== null && co_score_pct >= target_pct;
+      const intv = interventionsByCo.get(co.id) || null;
+      const intervention = intv
+        ? {
+            id: intv.id,
+            enrollment_id: intv.enrollmentId,
+            co_id: intv.coId,
+            recorded_by_id: intv.recordedById,
+            recorded_by_name: intv.recordedBy ? fullNameOf(intv.recordedBy) : undefined,
+            original_score_pct: Number(intv.originalScorePct),
+            intervention_score_pct: Number(intv.interventionScorePct),
+            passed: Boolean(intv.passed),
+            remarks: intv.remarks ?? null,
+            recorded_at: intv.recordedAt,
+          }
+        : null;
+      const effective_attained = attained || Boolean(intervention?.passed);
+
+      return {
+        co_id: co.id,
+        co_code: co.coCode,
+        description: co.description,
+        co_weight_pct,
+        po_mapping: co.poMapping ?? null,
+        domain_tag,
+        points_earned,
+        points_possible,
+        co_score_pct,
+        target_pct,
+        attained,
+        effective_attained,
+        intervention,
+        graded_count,
+        total_assignments: coAssignments.length,
+        assignments,
+      };
+    });
+
+    const csu_grading = computeCsuGradingSummary(
+      mappedOutcomes.map((o) => ({
+        co_score_pct: o.co_score_pct,
+        attained: o.attained,
+        co_weight_pct: o.co_weight_pct,
+        intervention_passed: o.intervention?.passed ?? false,
+      })),
+    );
+
+    return {
+      outcomes: mappedOutcomes,
+      csu_grading,
+      graded_tasks_count,
+      total_tasks_count,
+    };
   }
 
   async assignInstructor(courseId: number, dto: any) {
@@ -181,7 +324,9 @@ export class CoursesService {
       include: {
         instructor: { include: { profile: true } },
         instructors: { include: { instructor: { include: { profile: true } } } },
-        enrollments: true,
+        enrollments: {
+          include: actor.role === 'STUDENT' ? { interventions: true } : undefined,
+        },
         outcomes: true,
         assignments: {
           include: {
@@ -195,15 +340,17 @@ export class CoursesService {
     return courses.map((c) => {
       const myEnr =
         actor.role === 'STUDENT'
-          ? c.enrollments.find((e) => e.studentId === actor.sub)
+          ? (c.enrollments as any[]).find((e) => e.studentId === actor.sub)
           : undefined;
       const enrollment_status =
         actor.role === 'STUDENT' ? (myEnr ? myEnr.enrollmentStatus : 'UNENROLLED') : undefined;
 
-      // Compute student's live weighted CO attainment % for enrolled courses
       let co_attainment_pct: number | null = null;
       let co_attained_count = 0;
       if (actor.role === 'STUDENT' && enrollment_status === 'APPROVED' && c.outcomes.length > 0) {
+        const interventionsByCo = new Map<number, any>(
+          ((myEnr as any)?.interventions || []).map((iv: any) => [iv.coId, iv]),
+        );
         const outcomeSummaries = c.outcomes.map((co, idx) => {
           const coAssigns = c.assignments.filter((a) => a.coId === co.id);
           const mapped = coAssigns.map((a) => {
@@ -217,10 +364,13 @@ export class CoursesService {
           });
           const co_score_pct = computeWeightedCoScore(mapped);
           const attained = co_score_pct !== null && co_score_pct >= Number(co.targetPct);
-          if (attained) co_attained_count++;
+          const intv = interventionsByCo.get(co.id);
+          const effectiveAttained = attained || Boolean(intv?.passed);
+          if (effectiveAttained) co_attained_count++;
           return {
             co_score_pct,
             attained,
+            intervention_passed: Boolean(intv?.passed),
             co_weight_pct: co.weightPct ? Number(co.weightPct) : getDefaultCoWeight(idx, c.outcomes.length),
           };
         });
@@ -234,6 +384,8 @@ export class CoursesService {
         course_code: c.courseCode,
         title: c.title,
         description: c.description,
+        academic_term: c.academicTerm,
+        ...(actor.role !== 'STUDENT' ? { join_code: c.joinCode } : {}),
         instructor_id: c.instructorId,
         instructor_name: fullNameOf(c.instructor),
         instructor_title: c.instructor?.profile?.programOrTitle ?? null,
@@ -249,9 +401,11 @@ export class CoursesService {
         co_attained_count,
         enrollment_status,
         enrollment_id: myEnr?.id ?? null,
+        status_reason: myEnr?.statusReason ?? null,
         final_grade: myEnr?.finalGrade ? Number(myEnr.finalGrade) : null,
         final_grade_status: myEnr?.finalGradeStatus ?? null,
         grade_remarks: myEnr?.gradeRemarks ?? null,
+        graded_at: myEnr?.gradedAt ?? null,
       };
     });
   }
@@ -260,6 +414,9 @@ export class CoursesService {
     const courseCode = String(dto.courseCode || dto.course_code || '').trim().toUpperCase();
     const title = String(dto.title || '').trim();
     const description = dto.description ? String(dto.description).trim() : null;
+    const academicTerm =
+      String(dto.academicTerm || dto.academic_term || 'AY 2025-2026 · 2nd Semester').trim() ||
+      'AY 2025-2026 · 2nd Semester';
     const instructorId =
       actor.role === 'ADMIN' && (dto.instructorId || dto.instructor_id)
         ? Number(dto.instructorId || dto.instructor_id)
@@ -279,12 +436,15 @@ export class CoursesService {
       ? (dto.instructorIds || dto.instructor_ids).map(Number).filter((id: number) => id > 0)
       : [];
     const assignedIds: number[] = [...new Set<number>([instructorId, ...extraIds])];
+    const joinCode = await this.generateUniqueJoinCode();
 
     const c = await this.prisma.course.create({
       data: {
         courseCode,
         title,
         description,
+        academicTerm,
+        joinCode,
         instructorId,
         instructors: {
           create: assignedIds.map((id) => ({
@@ -304,6 +464,8 @@ export class CoursesService {
       course_code: c.courseCode,
       title: c.title,
       description: c.description,
+      academic_term: c.academicTerm,
+      join_code: c.joinCode,
       instructor_id: c.instructorId,
       instructor_name: fullNameOf(c.instructor),
       instructor_title: c.instructor?.profile?.programOrTitle ?? null,
@@ -315,6 +477,78 @@ export class CoursesService {
       enrolled_count: 0,
       pending_enrollment_count: 0,
       co_count: 0,
+    };
+  }
+
+  async updateCourse(courseId: number, dto: any, actor: any) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { instructors: true },
+    });
+    if (!course) throw new NotFoundException('Course not found.');
+    const isAssigned =
+      course.instructorId === actor.sub ||
+      course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
+      throw new ForbiddenException('You can only edit courses you are assigned to.');
+    }
+
+    const data: any = {};
+    if (actor.role === 'ADMIN') {
+      if (dto.course_code !== undefined || dto.courseCode !== undefined) {
+        const nextCode = String(dto.course_code ?? dto.courseCode).trim().toUpperCase();
+        if (nextCode.length < 3 || nextCode.length > 50) {
+          throw new BadRequestException('Course code must be between 3 and 50 characters.');
+        }
+        const dup = await this.prisma.course.findFirst({
+          where: { courseCode: nextCode, id: { not: courseId } },
+        });
+        if (dup) throw new ConflictException(`Course code "${nextCode}" already exists.`);
+        data.courseCode = nextCode;
+      }
+      if (dto.title !== undefined) {
+        const nextTitle = String(dto.title).trim();
+        if (nextTitle.length < 3 || nextTitle.length > 200) {
+          throw new BadRequestException('Course title must be between 3 and 200 characters.');
+        }
+        data.title = nextTitle;
+      }
+      if (dto.academic_term !== undefined || dto.academicTerm !== undefined) {
+        const nextTerm = String(dto.academic_term ?? dto.academicTerm).trim();
+        if (nextTerm) data.academicTerm = nextTerm;
+      }
+    }
+
+    if (dto.description !== undefined) {
+      data.description = dto.description ? String(dto.description).trim() : null;
+    }
+    if (dto.regenerate_join_code || dto.regenerateJoinCode) {
+      data.joinCode = await this.generateUniqueJoinCode();
+    }
+
+    const updated = await this.prisma.course.update({
+      where: { id: courseId },
+      data,
+      include: {
+        instructor: { include: { profile: true } },
+        instructors: { include: { instructor: { include: { profile: true } } } },
+      },
+    });
+
+    return {
+      id: updated.id,
+      course_code: updated.courseCode,
+      title: updated.title,
+      description: updated.description,
+      academic_term: updated.academicTerm,
+      join_code: updated.joinCode,
+      instructor_id: updated.instructorId,
+      instructor_name: fullNameOf(updated.instructor),
+      instructor_title: updated.instructor?.profile?.programOrTitle ?? null,
+      instructor_avatar: avatarForEmail(updated.instructor?.email),
+      instructors: this.mapBridgeInstructors((updated as any).instructors),
+      created_at: updated.createdAt,
+      updated_at: updated.updatedAt,
     };
   }
 
@@ -341,7 +575,12 @@ export class CoursesService {
             outcome: true,
             module: true,
             rubrics: true,
-            submissions: { include: { attachments: true } },
+            submissions: {
+              include: {
+                attachments: true,
+                rubricScores: true,
+              },
+            },
           },
           orderBy: { id: 'asc' },
         },
@@ -353,11 +592,13 @@ export class CoursesService {
       actor.role === 'STUDENT'
         ? course.enrollments.find((e) => e.studentId === actor.sub)
         : undefined;
+    const isApprovedStudent =
+      actor.role !== 'STUDENT' || myEnr?.enrollmentStatus === 'APPROVED';
 
     let roster: any[] = [];
     if (actor.role === 'INSTRUCTOR' || actor.role === 'ADMIN') {
       const allStudents = await this.prisma.user.findMany({
-        where: { role: 'STUDENT', isActive: true },
+        where: { role: 'STUDENT', isActive: true, verificationStatus: 'VERIFIED' },
         include: { profile: true },
         orderBy: { id: 'asc' },
       });
@@ -383,7 +624,7 @@ export class CoursesService {
             status_note = 'Dropped from course — eligible for re-enrollment';
           } else if (status === 'WITHDRAWN') {
             status_label = 'Withdrawn (Unenrolled)';
-            status_note = 'Withdrawn from course';
+            status_note = 'Withdrawn from course with approval';
           }
         }
 
@@ -399,6 +640,7 @@ export class CoursesService {
           status,
           status_label,
           status_note,
+          status_reason: enr?.statusReason ?? null,
           enrolled_at: enr?.enrolledAt ?? null,
           faculty_in_charge_name: enr?.facultyInCharge ? fullNameOf(enr.facultyInCharge) : null,
           final_grade: enr?.finalGrade ? Number(enr.finalGrade) : null,
@@ -415,6 +657,8 @@ export class CoursesService {
       course_code: course.courseCode,
       title: course.title,
       description: course.description,
+      academic_term: course.academicTerm,
+      ...(actor.role !== 'STUDENT' ? { join_code: course.joinCode } : {}),
       instructor_id: course.instructorId,
       instructor_name: fullNameOf(course.instructor),
       instructor_title: course.instructor?.profile?.programOrTitle ?? null,
@@ -425,33 +669,39 @@ export class CoursesService {
       enrollment_status:
         actor.role === 'STUDENT' ? (myEnr ? myEnr.enrollmentStatus : 'UNENROLLED') : undefined,
       enrollment_id: myEnr?.id ?? null,
+      status_reason: myEnr?.statusReason ?? null,
       final_grade: myEnr?.finalGrade ? Number(myEnr.finalGrade) : null,
       final_grade_status: myEnr?.finalGradeStatus ?? null,
       grade_remarks: myEnr?.gradeRemarks ?? null,
+      graded_at: myEnr?.gradedAt ?? null,
       enrolled_count: course.enrollments.filter((e) => e.enrollmentStatus === 'APPROVED').length,
       pending_enrollment_count: course.enrollments.filter((e) => e.enrollmentStatus === 'PENDING').length,
-      modules: course.modules
-        .filter((m) => actor.role !== 'STUDENT' || m.isPublished)
-        .map((m) => ({
-          id: m.id,
-          course_id: m.courseId,
-          title: m.title,
-          summary: m.summary,
-          sequence_order: m.sequenceOrder,
-          is_published: m.isPublished,
-        })),
-      announcements: course.announcements.map((a) => ({
-        id: a.id,
-        course_id: a.courseId,
-        author_id: a.authorId,
-        author_name: fullNameOf(a.author),
-        author_role: a.author?.role,
-        title: a.title,
-        content: a.content,
-        is_pinned: a.isPinned,
-        created_at: a.createdAt,
-        updated_at: a.updatedAt,
-      })),
+      modules: isApprovedStudent
+        ? course.modules
+            .filter((m) => actor.role !== 'STUDENT' || m.isPublished)
+            .map((m) => ({
+              id: m.id,
+              course_id: m.courseId,
+              title: m.title,
+              summary: m.summary,
+              sequence_order: m.sequenceOrder,
+              is_published: m.isPublished,
+            }))
+        : [],
+      announcements: isApprovedStudent
+        ? course.announcements.map((a) => ({
+            id: a.id,
+            course_id: a.courseId,
+            author_id: a.authorId,
+            author_name: fullNameOf(a.author),
+            author_role: a.author?.role,
+            title: a.title,
+            content: a.content,
+            is_pinned: a.isPinned,
+            created_at: a.createdAt,
+            updated_at: a.updatedAt,
+          }))
+        : [],
       outcomes: course.outcomes.map((co) => ({
         id: co.id,
         course_id: co.courseId,
@@ -463,77 +713,87 @@ export class CoursesService {
         domain_tag: co.domainTag ?? null,
         assignment_count: co.assignments.length,
       })),
-      assignments: course.assignments.map((a) => {
-        const mySub =
-          actor.role === 'STUDENT'
-            ? a.submissions.find((s) => s.studentId === actor.sub) || null
-            : null;
-        const coWeight =
-          a.outcome?.weightPct !== null && a.outcome?.weightPct !== undefined
-            ? Number(a.outcome.weightPct)
-            : null;
-        return {
-          id: a.id,
-          course_id: a.courseId,
-          co_id: a.coId,
-          module_id: a.moduleId,
-          title: a.title,
-          description: a.description ?? null,
-          category: a.category,
-          domain_tag: a.domainTag ?? null,
-          max_score: a.maxScore,
-          passing_score: a.passingScore,
-          weight_percentage: Number(a.weightPercentage),
-          final_weight_pct:
-            coWeight !== null ? Number(((coWeight * Number(a.weightPercentage)) / 100).toFixed(2)) : null,
-          due_date: a.dueDate,
-          course_code: course.courseCode,
-          course_title: course.title,
-          co_code: a.outcome?.coCode,
-          co_description: a.outcome?.description,
-          co_target_pct: a.outcome ? Number(a.outcome.targetPct) : 60,
-          module_title: a.module?.title ?? null,
-          rubrics: a.rubrics.map((r) => ({
-            id: r.id,
-            assignment_id: r.assignmentId,
-            criterion_title: r.criterionTitle,
-            criterion_desc: r.criterionDesc,
-            max_points: r.maxPoints,
-            weight_pct: Number(r.weightPct),
-          })),
-          my_submission: mySub
-            ? {
-                id: mySub.id,
-                assignment_id: mySub.assignmentId,
-                student_id: mySub.studentId,
-                graded_by_id: mySub.gradedById,
-                submission_status: mySub.submissionStatus,
-                content_url: mySub.contentUrl,
-                raw_score: mySub.rawScore,
-                percentage_score: mySub.percentageScore ? Number(mySub.percentageScore) : null,
-                performance_status: mySub.performanceStatus,
-                feedback: mySub.feedback,
-                submitted_at: mySub.submittedAt,
-                graded_at: mySub.gradedAt,
-                attachments: mySub.attachments.map((att) => ({
-                  id: att.id,
-                  submission_id: att.submissionId,
-                  file_name: att.fileName,
-                  file_url: att.fileUrl,
-                  file_type: att.fileType,
-                  uploaded_at: att.uploadedAt,
-                })),
-              }
-            : null,
-          submission_count: a.submissions.length,
-          ungraded_count: a.submissions.filter((s) => s.submissionStatus !== 'GRADED').length,
-        };
-      }),
+      assignments: isApprovedStudent
+        ? course.assignments.map((a) => {
+            const mySub =
+              actor.role === 'STUDENT'
+                ? a.submissions.find((s) => s.studentId === actor.sub) || null
+                : null;
+            const coWeight =
+              a.outcome?.weightPct !== null && a.outcome?.weightPct !== undefined
+                ? Number(a.outcome.weightPct)
+                : null;
+            return {
+              id: a.id,
+              course_id: a.courseId,
+              co_id: a.coId,
+              module_id: a.moduleId,
+              title: a.title,
+              description: a.description ?? null,
+              category: a.category,
+              domain_tag: a.domainTag ?? null,
+              max_score: a.maxScore,
+              passing_score: a.passingScore,
+              weight_percentage: Number(a.weightPercentage),
+              final_weight_pct:
+                coWeight !== null
+                  ? Number(((coWeight * Number(a.weightPercentage)) / 100).toFixed(2))
+                  : null,
+              due_date: a.dueDate,
+              course_code: course.courseCode,
+              course_title: course.title,
+              co_code: a.outcome?.coCode,
+              co_description: a.outcome?.description,
+              co_target_pct: a.outcome ? Number(a.outcome.targetPct) : 60,
+              module_title: a.module?.title ?? null,
+              rubrics: a.rubrics.map((r) => ({
+                id: r.id,
+                assignment_id: r.assignmentId,
+                criterion_title: r.criterionTitle,
+                criterion_desc: r.criterionDesc,
+                max_points: r.maxPoints,
+                weight_pct: Number(r.weightPct),
+              })),
+              my_submission: mySub
+                ? {
+                    id: mySub.id,
+                    assignment_id: mySub.assignmentId,
+                    student_id: mySub.studentId,
+                    graded_by_id: mySub.gradedById,
+                    submission_status: mySub.submissionStatus,
+                    content_url: mySub.contentUrl,
+                    raw_score: mySub.rawScore,
+                    percentage_score: mySub.percentageScore ? Number(mySub.percentageScore) : null,
+                    performance_status: mySub.performanceStatus,
+                    feedback: mySub.feedback,
+                    rubric_scores: (mySub.rubricScores || []).map((rs) => ({
+                      rubric_id: rs.rubricId,
+                      points_awarded: rs.pointsAwarded,
+                      comment: rs.comment ?? undefined,
+                    })),
+                    submitted_at: mySub.submittedAt,
+                    graded_at: mySub.gradedAt,
+                    attachments: mySub.attachments.map((att) => ({
+                      id: att.id,
+                      submission_id: att.submissionId,
+                      file_name: att.fileName,
+                      file_url: att.fileUrl,
+                      file_type: att.fileType,
+                      uploaded_at: att.uploadedAt,
+                    })),
+                  }
+                : null,
+              submission_count: a.submissions.length,
+              ungraded_count: a.submissions.filter((s) => s.submissionStatus !== 'GRADED').length,
+            };
+          })
+        : [],
       roster,
     };
   }
 
   async listModules(courseId: number, actor: any) {
+    await this.ensureCourseViewer(courseId, actor);
     const mods = await this.prisma.courseModule.findMany({
       where: { courseId, ...(actor.role === 'STUDENT' ? { isPublished: true } : {}) },
       orderBy: { sequenceOrder: 'asc' },
@@ -549,7 +809,7 @@ export class CoursesService {
   }
 
   async createModule(courseId: number, dto: any, actor: any) {
-    await this.ensureCourseManager(courseId, actor);
+    await this.ensureCourseInstructor(courseId, actor);
     const title = String(dto.title || '').trim();
     if (title.length < 3) throw new BadRequestException('Module title must be at least 3 characters.');
     const count = await this.prisma.courseModule.count({ where: { courseId } });
@@ -574,7 +834,69 @@ export class CoursesService {
     };
   }
 
-  async listAnnouncements(courseId: number) {
+  async updateModule(courseId: number, moduleId: number, dto: any, actor: any) {
+    await this.ensureCourseInstructor(courseId, actor);
+    const mod = await this.prisma.courseModule.findFirst({ where: { id: moduleId, courseId } });
+    if (!mod) throw new NotFoundException('Module not found.');
+
+    const title = dto.title !== undefined ? String(dto.title).trim() : mod.title;
+    if (title.length < 3) throw new BadRequestException('Module title must be at least 3 characters.');
+    const sequenceOrder =
+      dto.sequence_order !== undefined || dto.sequenceOrder !== undefined
+        ? Number(dto.sequence_order ?? dto.sequenceOrder)
+        : mod.sequenceOrder;
+    const isPublished =
+      dto.is_published !== undefined
+        ? Boolean(dto.is_published)
+        : dto.isPublished !== undefined
+          ? Boolean(dto.isPublished)
+          : mod.isPublished;
+
+    if (sequenceOrder !== mod.sequenceOrder) {
+      const clash = await this.prisma.courseModule.findFirst({
+        where: { courseId, sequenceOrder, id: { not: moduleId } },
+      });
+      if (clash) {
+        throw new ConflictException(`Another module already uses sequence order ${sequenceOrder}.`);
+      }
+    }
+
+    const updated = await this.prisma.courseModule.update({
+      where: { id: moduleId },
+      data: {
+        title,
+        summary: dto.summary !== undefined ? (dto.summary ? String(dto.summary).trim() : null) : mod.summary,
+        sequenceOrder,
+        isPublished,
+      },
+    });
+    return {
+      id: updated.id,
+      course_id: updated.courseId,
+      title: updated.title,
+      summary: updated.summary,
+      sequence_order: updated.sequenceOrder,
+      is_published: updated.isPublished,
+    };
+  }
+
+  async deleteModule(courseId: number, moduleId: number, actor: any) {
+    await this.ensureCourseInstructor(courseId, actor);
+    const mod = await this.prisma.courseModule.findFirst({ where: { id: moduleId, courseId } });
+    if (!mod) throw new NotFoundException('Module not found.');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.assignment.updateMany({
+        where: { moduleId },
+        data: { moduleId: null },
+      });
+      await tx.courseModule.delete({ where: { id: moduleId } });
+    });
+    return { message: 'Module deleted.' };
+  }
+
+  async listAnnouncements(courseId: number, actor: any) {
+    await this.ensureCourseViewer(courseId, actor);
     const rows = await this.prisma.courseAnnouncement.findMany({
       where: { courseId },
       include: { author: { include: { profile: true } } },
@@ -595,7 +917,7 @@ export class CoursesService {
   }
 
   async createAnnouncement(courseId: number, dto: any, actor: any) {
-    await this.ensureCourseManager(courseId, actor);
+    const course = await this.ensureCourseInstructor(courseId, actor);
     const title = String(dto.title || '').trim();
     const content = String(dto.content || '').trim();
     if (title.length < 3) throw new BadRequestException('Announcement title must be at least 3 characters.');
@@ -610,6 +932,21 @@ export class CoursesService {
       },
       include: { author: { include: { profile: true } } },
     });
+
+    const enrolled = await this.prisma.enrollment.findMany({
+      where: { courseId, enrollmentStatus: 'APPROVED' },
+      select: { studentId: true },
+    });
+    await this.notifications.createForMany(
+      enrolled.map((e) => e.studentId),
+      {
+        type: 'ANNOUNCEMENT',
+        title: `${course.courseCode}: ${title}`,
+        subtitle: `Posted by ${fullNameOf(a.author)}`,
+        link: `/courses/${courseId}?tab=announcements`,
+      },
+    );
+
     return {
       id: a.id,
       course_id: a.courseId,
@@ -622,6 +959,49 @@ export class CoursesService {
       created_at: a.createdAt,
       updated_at: a.updatedAt,
     };
+  }
+
+  async updateAnnouncement(courseId: number, annId: number, dto: any, actor: any) {
+    await this.ensureCourseInstructor(courseId, actor);
+    const ann = await this.prisma.courseAnnouncement.findFirst({ where: { id: annId, courseId } });
+    if (!ann) throw new NotFoundException('Announcement not found.');
+
+    const title = dto.title !== undefined ? String(dto.title).trim() : ann.title;
+    const content = dto.content !== undefined ? String(dto.content).trim() : ann.content;
+    if (title.length < 3) throw new BadRequestException('Announcement title must be at least 3 characters.');
+    if (content.length < 5) throw new BadRequestException('Announcement content must be at least 5 characters.');
+    const isPinned =
+      dto.is_pinned !== undefined
+        ? Boolean(dto.is_pinned)
+        : dto.isPinned !== undefined
+          ? Boolean(dto.isPinned)
+          : ann.isPinned;
+
+    const updated = await this.prisma.courseAnnouncement.update({
+      where: { id: annId },
+      data: { title, content, isPinned },
+      include: { author: { include: { profile: true } } },
+    });
+    return {
+      id: updated.id,
+      course_id: updated.courseId,
+      author_id: updated.authorId,
+      author_name: fullNameOf(updated.author),
+      author_role: updated.author?.role,
+      title: updated.title,
+      content: updated.content,
+      is_pinned: updated.isPinned,
+      created_at: updated.createdAt,
+      updated_at: updated.updatedAt,
+    };
+  }
+
+  async deleteAnnouncement(courseId: number, annId: number, actor: any) {
+    await this.ensureCourseInstructor(courseId, actor);
+    const ann = await this.prisma.courseAnnouncement.findFirst({ where: { id: annId, courseId } });
+    if (!ann) throw new NotFoundException('Announcement not found.');
+    await this.prisma.courseAnnouncement.delete({ where: { id: annId } });
+    return { message: 'Announcement deleted.' };
   }
 
   async listOutcomes(courseId: number) {
@@ -644,7 +1024,7 @@ export class CoursesService {
   }
 
   async createOutcome(courseId: number, dto: any, actor: any) {
-    await this.ensureCourseManager(courseId, actor);
+    await this.ensureCourseInstructor(courseId, actor);
     const coCode = String(dto.coCode || dto.co_code || '').trim().toUpperCase();
     const description = String(dto.description || '').trim();
     const targetPct = Number(dto.targetPct ?? dto.target_pct ?? 60);
@@ -683,24 +1063,127 @@ export class CoursesService {
     };
   }
 
+  async updateOutcome(courseId: number, coId: number, dto: any, actor: any) {
+    await this.ensureCourseInstructor(courseId, actor);
+    const existing = await this.prisma.courseOutcome.findFirst({
+      where: { id: coId, courseId },
+      include: { assignments: true },
+    });
+    if (!existing) throw new NotFoundException('Course Outcome not found.');
+
+    const coCode =
+      dto.co_code !== undefined || dto.coCode !== undefined
+        ? String(dto.co_code ?? dto.coCode).trim().toUpperCase()
+        : existing.coCode;
+    const description =
+      dto.description !== undefined ? String(dto.description).trim() : existing.description;
+    const targetPct =
+      dto.target_pct !== undefined || dto.targetPct !== undefined
+        ? Number(dto.target_pct ?? dto.targetPct)
+        : Number(existing.targetPct);
+    const rawWeight = dto.weight_pct ?? dto.weightPct;
+    const weightPct =
+      dto.weight_pct !== undefined || dto.weightPct !== undefined
+        ? rawWeight !== null && rawWeight !== ''
+          ? Number(rawWeight)
+          : null
+        : existing.weightPct !== null
+          ? Number(existing.weightPct)
+          : null;
+
+    if (coCode.length < 2) throw new BadRequestException('CO code is required.');
+    if (description.length < 5) throw new BadRequestException('CO description must be at least 5 characters.');
+    if (Number.isNaN(targetPct) || targetPct < 1 || targetPct > 100) {
+      throw new BadRequestException('target_pct must be between 1 and 100.');
+    }
+    if (weightPct !== null && (Number.isNaN(weightPct) || weightPct <= 0 || weightPct > 100)) {
+      throw new BadRequestException('weight_pct must be between 0.01 and 100.');
+    }
+    if (coCode !== existing.coCode) {
+      const dup = await this.prisma.courseOutcome.findUnique({
+        where: { courseId_coCode: { courseId, coCode } },
+      });
+      if (dup) throw new ConflictException(`Course Outcome "${coCode}" already exists.`);
+    }
+
+    const updated = await this.prisma.courseOutcome.update({
+      where: { id: coId },
+      data: {
+        coCode,
+        description,
+        targetPct,
+        weightPct,
+        poMapping:
+          dto.po_mapping !== undefined || dto.poMapping !== undefined
+            ? (dto.po_mapping ?? dto.poMapping)
+              ? String(dto.po_mapping ?? dto.poMapping).trim()
+              : null
+            : existing.poMapping,
+        domainTag:
+          dto.domain_tag !== undefined || dto.domainTag !== undefined
+            ? (dto.domain_tag ?? dto.domainTag)
+              ? String(dto.domain_tag ?? dto.domainTag).trim().toUpperCase()
+              : null
+            : existing.domainTag,
+      },
+    });
+
+    return {
+      id: updated.id,
+      course_id: updated.courseId,
+      co_code: updated.coCode,
+      description: updated.description,
+      target_pct: Number(updated.targetPct),
+      weight_pct: updated.weightPct !== null && updated.weightPct !== undefined ? Number(updated.weightPct) : null,
+      po_mapping: updated.poMapping ?? null,
+      domain_tag: updated.domainTag ?? null,
+      assignment_count: existing.assignments.length,
+    };
+  }
+
+  async deleteOutcome(courseId: number, coId: number, actor: any) {
+    await this.ensureCourseInstructor(courseId, actor);
+    const existing = await this.prisma.courseOutcome.findFirst({
+      where: { id: coId, courseId },
+      include: { assignments: { select: { id: true } } },
+    });
+    if (!existing) throw new NotFoundException('Course Outcome not found.');
+    if (existing.assignments.length > 0) {
+      throw new ConflictException(
+        `Cannot delete ${existing.coCode} because ${existing.assignments.length} assignment(s) are mapped to it. Reassign or delete those assignments first.`,
+      );
+    }
+    await this.prisma.courseOutcome.delete({ where: { id: coId } });
+    return { message: 'Course Outcome deleted.' };
+  }
+
   async getStudentCOAttainment(courseId: number, studentId: number, actor: any) {
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
       include: {
         instructors: true,
-        outcomes: {
-          include: {
-            assignments: {
-              include: { submissions: { where: { studentId } } },
-            },
-          },
+        outcomes: { orderBy: { id: 'asc' } },
+        assignments: {
+          include: { submissions: { where: { studentId } } },
           orderBy: { id: 'asc' },
+        },
+        enrollments: {
+          where: { studentId },
+          include: {
+            interventions: { include: { recordedBy: { include: { profile: true } } } },
+          },
         },
       },
     });
     if (!course) throw new NotFoundException('Course not found.');
-    if (actor.role === 'STUDENT' && actor.sub !== studentId) {
-      throw new ForbiddenException('Students can only view their own Course Outcome attainment.');
+    if (actor.role === 'STUDENT') {
+      if (actor.sub !== studentId) {
+        throw new ForbiddenException('Students can only view their own Course Outcome attainment.');
+      }
+      const myEnr = course.enrollments[0];
+      if (!myEnr || myEnr.enrollmentStatus !== 'APPROVED') {
+        throw new ForbiddenException('You must be enrolled (APPROVED) in this course to view your CO report.');
+      }
     }
     const isAssignedInstructor =
       course.instructorId === actor.sub ||
@@ -713,74 +1196,212 @@ export class CoursesService {
       where: { id: studentId },
       include: { profile: true },
     });
+    const enr = course.enrollments[0] || null;
+    const assignmentsByCo = new Map<number, any[]>();
+    const submissionsByAssignment = new Map<number, any>();
+    for (const a of course.assignments) {
+      const list = assignmentsByCo.get(a.coId) || [];
+      list.push(a);
+      assignmentsByCo.set(a.coId, list);
+      if (a.submissions[0]) submissionsByAssignment.set(a.id, a.submissions[0]);
+    }
+    const interventionsByCo = new Map<number, any>(
+      (enr?.interventions || []).map((iv) => [iv.coId, iv]),
+    );
 
-    const outcomes = course.outcomes.map((co, idx) => {
-      let points_earned = 0;
-      let points_possible = 0;
-      let graded_count = 0;
-      const co_weight_pct =
-        co.weightPct !== null && co.weightPct !== undefined
-          ? Number(co.weightPct)
-          : getDefaultCoWeight(idx, course.outcomes.length);
-      const domain_tag = co.domainTag || getDefaultCoDomain(idx);
-
-      const assignments = co.assignments.map((a) => {
-        const sub = a.submissions[0];
-        if (sub && sub.submissionStatus === 'GRADED' && sub.rawScore !== null) {
-          points_earned += sub.rawScore;
-          points_possible += a.maxScore;
-          graded_count++;
-        }
-        return {
-          id: a.id,
-          title: a.title,
-          category: a.category,
-          weight_percentage: Number(a.weightPercentage),
-          final_weight_pct: Number(((co_weight_pct * Number(a.weightPercentage)) / 100).toFixed(2)),
-          domain_tag: a.domainTag || domain_tag,
-          raw_score: sub?.rawScore ?? null,
-          max_score: a.maxScore,
-          percentage_score: sub?.percentageScore ? Number(sub.percentageScore) : null,
-          submission_status: sub ? sub.submissionStatus : 'NOT_SUBMITTED',
-          performance_status: sub ? sub.performanceStatus : 'PENDING',
-        };
-      });
-
-      const co_score_pct = computeWeightedCoScore(assignments);
-      const target_pct = Number(co.targetPct);
-      const attained = co_score_pct !== null && co_score_pct >= target_pct;
-
-      return {
-        co_id: co.id,
-        co_code: co.coCode,
-        description: co.description,
-        co_weight_pct,
-        po_mapping: co.poMapping ?? null,
-        domain_tag,
-        points_earned,
-        points_possible,
-        co_score_pct,
-        target_pct,
-        attained,
-        graded_count,
-        total_assignments: co.assignments.length,
-        assignments,
-      };
-    });
-
-    const csu_grading = computeCsuGradingSummary(outcomes);
+    const computed = this.computeStudentOutcomes(
+      course.outcomes,
+      assignmentsByCo,
+      interventionsByCo,
+      submissionsByAssignment,
+    );
 
     return {
       course_id: course.id,
       course_code: course.courseCode,
       course_title: course.title,
+      enrollment_id: enr?.id ?? null,
       student_id: studentId,
       student_name: fullNameOf(student),
-      overall_attainment_pct: csu_grading.weighted_average_pct,
-      attained_count: outcomes.filter((o) => o.attained).length,
-      total_outcomes: outcomes.length,
-      csu_grading,
-      outcomes,
+      overall_attainment_pct: computed.csu_grading.weighted_average_pct,
+      attained_count: computed.outcomes.filter((o) => o.effective_attained).length,
+      total_outcomes: computed.outcomes.length,
+      graded_tasks_count: computed.graded_tasks_count,
+      total_tasks_count: computed.total_tasks_count,
+      final_grade: enr?.finalGrade ? Number(enr.finalGrade) : null,
+      final_grade_status: enr?.finalGradeStatus ?? null,
+      grade_remarks: enr?.gradeRemarks ?? null,
+      graded_at: enr?.gradedAt ?? null,
+      csu_grading: computed.csu_grading,
+      outcomes: computed.outcomes,
+    };
+  }
+
+  async getClassCOAttainmentMatrix(courseId: number, actor: any) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: {
+        instructors: true,
+        outcomes: { orderBy: { id: 'asc' } },
+        assignments: {
+          include: { submissions: true },
+          orderBy: { id: 'asc' },
+        },
+        enrollments: {
+          where: { enrollmentStatus: 'APPROVED' },
+          include: {
+            student: { include: { profile: true } },
+            interventions: { include: { recordedBy: { include: { profile: true } } } },
+          },
+          orderBy: { id: 'asc' },
+        },
+      },
+    });
+    if (!course) throw new NotFoundException('Course not found.');
+    const isAssigned =
+      course.instructorId === actor.sub ||
+      course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
+      throw new ForbiddenException('You can only view CO attainment reports for your assigned courses.');
+    }
+
+    const assignmentsByCo = new Map<number, any[]>();
+    for (const a of course.assignments) {
+      const list = assignmentsByCo.get(a.coId) || [];
+      list.push(a);
+      assignmentsByCo.set(a.coId, list);
+    }
+
+    const outcomeHeaders = course.outcomes.map((co, idx) => ({
+      id: co.id,
+      co_code: co.coCode,
+      target_pct: Number(co.targetPct),
+      weight_pct:
+        co.weightPct !== null && co.weightPct !== undefined
+          ? Number(co.weightPct)
+          : getDefaultCoWeight(idx, course.outcomes.length),
+    }));
+
+    const rows = course.enrollments.map((enr) => {
+      const submissionsByAssignment = new Map<number, any>();
+      for (const a of course.assignments) {
+        const sub = a.submissions.find((s) => s.studentId === enr.studentId);
+        if (sub) submissionsByAssignment.set(a.id, sub);
+      }
+      const interventionsByCo = new Map<number, any>(
+        (enr.interventions || []).map((iv) => [iv.coId, iv]),
+      );
+      const computed = this.computeStudentOutcomes(
+        course.outcomes,
+        assignmentsByCo,
+        interventionsByCo,
+        submissionsByAssignment,
+      );
+
+      return {
+        enrollment_id: enr.id,
+        student_id: enr.studentId,
+        student_name: fullNameOf(enr.student),
+        institutional_id: enr.student?.profile?.institutionalId ?? null,
+        program_or_title: enr.student?.profile?.programOrTitle ?? null,
+        outcomes: computed.outcomes.map((o) => ({
+          co_id: o.co_id,
+          co_code: o.co_code,
+          co_score_pct: o.co_score_pct,
+          target_pct: o.target_pct,
+          attained: o.attained,
+          effective_attained: o.effective_attained,
+          intervention: o.intervention,
+        })),
+        weighted_average_pct: computed.csu_grading.weighted_average_pct,
+        attained_count: computed.outcomes.filter((o) => o.effective_attained).length,
+        total_outcomes: computed.outcomes.length,
+        graded_tasks_count: computed.graded_tasks_count,
+        total_tasks_count: computed.total_tasks_count,
+        csu_grading: computed.csu_grading,
+        final_grade: enr.finalGrade ? Number(enr.finalGrade) : null,
+        final_grade_status: enr.finalGradeStatus ?? null,
+        grade_remarks: enr.gradeRemarks ?? null,
+      };
+    });
+
+    return {
+      course_id: course.id,
+      course_code: course.courseCode,
+      course_title: course.title,
+      academic_term: course.academicTerm,
+      outcomes: outcomeHeaders,
+      rows,
+    };
+  }
+
+  async recordIntervention(courseId: number, dto: any, actor: any) {
+    const course = await this.ensureCourseInstructor(courseId, actor);
+    const enrollmentId = Number(dto.enrollment_id ?? dto.enrollmentId);
+    const coId = Number(dto.co_id ?? dto.coId);
+    const interventionScorePct = Number(dto.intervention_score_pct ?? dto.interventionScorePct);
+    const passed = Boolean(dto.passed);
+    const remarks = dto.remarks ? String(dto.remarks).trim() : null;
+
+    if (!enrollmentId || !coId) {
+      throw new BadRequestException('enrollment_id and co_id are required.');
+    }
+    if (Number.isNaN(interventionScorePct) || interventionScorePct < 0 || interventionScorePct > 100) {
+      throw new BadRequestException('intervention_score_pct must be between 0 and 100.');
+    }
+
+    const enr = await this.prisma.enrollment.findFirst({
+      where: { id: enrollmentId, courseId, enrollmentStatus: 'APPROVED' },
+    });
+    if (!enr) throw new NotFoundException('Approved enrollment not found in this course.');
+
+    const co = await this.prisma.courseOutcome.findFirst({ where: { id: coId, courseId } });
+    if (!co) throw new NotFoundException('Course Outcome not found in this course.');
+
+    const report = await this.getStudentCOAttainment(courseId, enr.studentId, actor);
+    const coReport = report.outcomes.find((o) => o.co_id === coId);
+    const originalScorePct = coReport?.co_score_pct ?? 0;
+
+    const saved = await this.prisma.courseIntervention.upsert({
+      where: { enrollmentId_coId: { enrollmentId, coId } },
+      update: {
+        recordedById: actor.sub,
+        originalScorePct,
+        interventionScorePct,
+        passed,
+        remarks,
+        recordedAt: new Date(),
+      },
+      create: {
+        enrollmentId,
+        coId,
+        recordedById: actor.sub,
+        originalScorePct,
+        interventionScorePct,
+        passed,
+        remarks,
+      },
+      include: { recordedBy: { include: { profile: true } } },
+    });
+
+    await this.notifications.create(enr.studentId, {
+      type: 'INTERVENTION',
+      title: `${course.courseCode} ${co.coCode} Intervention ${passed ? 'Passed' : 'Recorded'}`,
+      subtitle: `Intervention score: ${interventionScorePct}%${remarks ? ` — ${remarks}` : ''}`,
+      link: `/courses/${courseId}?tab=attainment`,
+    });
+
+    return {
+      id: saved.id,
+      enrollment_id: saved.enrollmentId,
+      co_id: saved.coId,
+      recorded_by_id: saved.recordedById,
+      recorded_by_name: fullNameOf(saved.recordedBy),
+      original_score_pct: Number(saved.originalScorePct),
+      intervention_score_pct: Number(saved.interventionScorePct),
+      passed: saved.passed,
+      remarks: saved.remarks ?? null,
+      recorded_at: saved.recordedAt,
     };
   }
 }

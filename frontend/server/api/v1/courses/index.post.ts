@@ -1,5 +1,5 @@
 import { defineEventHandler, readBody } from 'h3'
-import { getDb, nextId, getUserFullName, getCourseInstructors } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, getCourseInstructors, generateJoinCode } from '~/server/utils/db'
 import { requireAuth, badRequest, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
@@ -9,6 +9,9 @@ export default defineEventHandler(async (event) => {
   const course_code = String(body?.course_code || '').trim().toUpperCase()
   const title = String(body?.title || '').trim()
   const description = body?.description ? String(body.description).trim() : null
+  const academic_term =
+    String(body?.academic_term || 'AY 2025-2026 · 2nd Semester').trim() ||
+    'AY 2025-2026 · 2nd Semester'
   const instructor_id =
     user.role === 'ADMIN' && body?.instructor_id ? Number(body.instructor_id) : user.id
 
@@ -32,6 +35,8 @@ export default defineEventHandler(async (event) => {
     course_code,
     title,
     description,
+    academic_term,
+    join_code: generateJoinCode(),
     instructor_id,
     created_at: now,
     updated_at: now,
@@ -40,7 +45,7 @@ export default defineEventHandler(async (event) => {
 
   // Populate M:N course_instructors bridging table
   const assignedIds: number[] = Array.isArray(body?.instructor_ids) && body.instructor_ids.length
-    ? [...new Set(body.instructor_ids.map(Number))]
+    ? [...new Set<number>(body.instructor_ids.map(Number))]
     : [instructor_id]
   if (!assignedIds.includes(instructor_id)) assignedIds.unshift(instructor_id)
   for (const insId of assignedIds) {

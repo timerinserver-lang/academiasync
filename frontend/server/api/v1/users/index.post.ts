@@ -24,6 +24,15 @@ export default defineEventHandler(async (event) => {
   if (db.users.some((u) => u.email.toLowerCase() === email)) {
     throw conflict('Email is already registered.')
   }
+  const instId = body?.institutional_id ? String(body.institutional_id).trim() : null
+  if (
+    instId &&
+    db.profiles.some(
+      (p) => p.institutional_id && p.institutional_id.toLowerCase() === instId.toLowerCase()
+    )
+  ) {
+    throw conflict(`Institutional ID "${instId}" is already in use.`)
+  }
 
   const rawCourseIds = Array.isArray(body?.course_ids)
     ? body.course_ids
@@ -56,6 +65,8 @@ export default defineEventHandler(async (event) => {
     password_hash: hashPassword(password),
     role,
     is_active: true,
+    verification_status: 'VERIFIED',
+    verified_at: now,
     created_at: now,
     updated_at: now,
   })
@@ -64,7 +75,7 @@ export default defineEventHandler(async (event) => {
     user_id: userId,
     first_name,
     last_name,
-    institutional_id: body?.institutional_id ? String(body.institutional_id).trim() : null,
+    institutional_id: instId,
     department: body?.department ? String(body.department).trim() : 'CCIS',
     program_or_title: body?.program_or_title ? String(body.program_or_title).trim() : null,
     contact_number: body?.contact_number ? String(body.contact_number).trim() : null,

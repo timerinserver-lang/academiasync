@@ -2,15 +2,33 @@
 import { useAuthStore } from '~/stores/auth'
 import { useMessagesStore } from '~/stores/messages'
 import { useCoursesStore } from '~/stores/courses'
+import type { Message } from '~/types'
 
 definePageMeta({ middleware: ['auth'] })
 
 const auth = useAuthStore()
 const msgStore = useMessagesStore()
 const coursesStore = useCoursesStore()
+const route = useRoute()
 const toast = useToast()
 
-const activeBox = ref<'inbox' | 'sent'>('inbox')
+interface ConversationThread {
+  key: string
+  partnerId: number
+  partnerName: string
+  partnerRole: string
+  courseId: number | null
+  courseCode: string | null
+  messages: Message[]
+  latestAt: string
+  unreadCount: number
+}
+
+const threadSearch = ref('')
+const activeThreadKey = ref<string | null>(null)
+const quickReply = ref('')
+const sendingQuick = ref(false)
+
 const showCompose = ref(false)
 const sending = ref(false)
 const composeErr = ref<string[]>([])
@@ -22,13 +40,73 @@ const form = reactive({
   body: '',
 })
 
-function openReply(m: any) {
-  composeErr.value = []
-  form.recipient_id = m.sender_id
-  form.course_id = m.course_id || ''
-  form.subject = m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`
-  form.body = ''
-  showCompose.value = true
+const threads = computed<ConversationThread[]>(() => {
+  const meId = auth.user?.id
+  if (!meId) return []
+  const map = new Map<string, ConversationThread>()
+
+  for (const m of msgStore.messages) {
+    const isIncoming = m.recipient_id === meId
+    const partnerId = isIncoming ? m.sender_id : m.recipient_id
+    const partnerName = isIncoming
+      ? m.sender_name || `User #${partnerId}`
+      : m.recipient_name || `User #${partnerId}`
+    const partnerRole = isIncoming ? m.sender_role || '' : m.recipient_role || ''
+    const courseId = m.course_id ?? null
+    const key = `${partnerId}:${courseId ?? 'general'}`
+
+    let thread = map.get(key)
+    if (!thread) {
+      thread = {
+        key,
+        partnerId,
+        partnerName,
+        partnerRole,
+        courseId,
+        courseCode: m.course_code ?? null,
+        messages: [],
+        latestAt: m.sent_at,
+        unreadCount: 0,
+      }
+      map.set(key, thread)
+    }
+    thread.messages.push(m)
+    if (new Date(m.sent_at).getTime() > new Date(thread.latestAt).getTime()) {
+      thread.latestAt = m.sent_at
+    }
+    if (isIncoming && !m.is_read) {
+      thread.unreadCount++
+    }
+  }
+
+  const q = threadSearch.value.trim().toLowerCase()
+  return Array.from(map.values())
+    .map((t) => ({
+      ...t,
+      messages: t.messages.slice().sort((a, b) => new Date(a.sent_at).getTime() - new Date(b.sent_at).getTime()),
+    }))
+    .filter((t) => {
+      if (!q) return true
+      return (
+        t.partnerName.toLowerCase().includes(q) ||
+        (t.courseCode || '').toLowerCase().includes(q) ||
+        t.messages.some((m) => m.subject.toLowerCase().includes(q) || m.body.toLowerCase().includes(q))
+      )
+    })
+    .sort((a, b) => new Date(b.latestAt).getTime() - new Date(a.latestAt).getTime())
+})
+
+const activeThread = computed(() => {
+  if (!threads.value.length) return null
+  return threads.value.find((t) => t.key === activeThreadKey.value) || threads.value[0]
+})
+
+async function selectThread(t: ConversationThread) {
+  activeThreadKey.value = t.key
+  const unread = t.messages.filter((m) => m.recipient_id === auth.user?.id && !m.is_read)
+  for (const m of unread) {
+    await msgStore.markRead(m.id).catch(() => {})
+  }
 }
 
 onMounted(async () => {
@@ -37,25 +115,49 @@ onMounted(async () => {
     msgStore.fetchContacts(),
     coursesStore.fetchCourses(),
   ])
+  if (threads.value.length) {
+    await selectThread(threads.value[0])
+  }
+  if (route.query.to) {
+    form.recipient_id = Number(route.query.to)
+    form.course_id = route.query.courseId ? Number(route.query.courseId) : ''
+    form.subject = route.query.subject ? String(route.query.subject) : ''
+    form.body = ''
+    showCompose.value = true
+  }
 })
 
 const validRecipients = computed(() =>
   msgStore.contacts.filter((u) => {
     if (u.id === auth.user?.id) return false
     if (auth.isStudent) return u.role === 'INSTRUCTOR' || u.role === 'ADMIN'
-    return true
+    return u.is_active
   })
 )
 
-const displayedMessages = computed(() =>
-  msgStore.messages.filter((m) =>
-    activeBox.value === 'inbox' ? m.recipient_id === auth.user?.id : m.sender_id === auth.user?.id
-  )
-)
+async function sendQuickReply() {
+  if (!activeThread.value || quickReply.value.trim().length < 5) {
+    toast.warning('Please enter at least 5 characters for your reply.')
+    return
+  }
+  const latest = activeThread.value.messages[activeThread.value.messages.length - 1]
+  const rawSub = latest?.subject || 'Course Follow-up'
+  const subject = rawSub.startsWith('Re:') ? rawSub : `Re: ${rawSub}`
 
-async function openMessage(msgId: number, isRead: boolean, recipientId: number) {
-  if (!isRead && recipientId === auth.user?.id) {
-    await msgStore.markRead(msgId).catch(() => {})
+  sendingQuick.value = true
+  try {
+    await msgStore.sendMessage({
+      recipient_id: activeThread.value.partnerId,
+      course_id: activeThread.value.courseId,
+      subject,
+      body: quickReply.value.trim(),
+    })
+    quickReply.value = ''
+    toast.success('Reply sent!')
+  } catch (err) {
+    toast.error(extractApiError(err)[0])
+  } finally {
+    sendingQuick.value = false
   }
 }
 
@@ -67,18 +169,19 @@ async function handleSend() {
   }
   sending.value = true
   try {
-    await msgStore.sendMessage({
+    const sent = await msgStore.sendMessage({
       recipient_id: Number(form.recipient_id),
       course_id: form.course_id ? Number(form.course_id) : null,
       subject: form.subject,
       body: form.body,
     })
+    const key = `${sent.recipient_id}:${sent.course_id ?? 'general'}`
+    activeThreadKey.value = key
     form.subject = ''
     form.body = ''
     form.course_id = ''
     showCompose.value = false
     toast.success('Message sent successfully!')
-    activeBox.value = 'sent'
   } catch (err) {
     composeErr.value = extractApiError(err)
   } finally {
@@ -94,81 +197,105 @@ async function handleSend() {
         <div>
           <h1>Academic Messages</h1>
           <p class="mt-1">
-            Structured three-role communication channel among Students, Course Instructors, and Administrators.
+            Course-contextual conversation threads among Students, Course Instructors, and Administrators.
           </p>
         </div>
         <button type="button" class="btn btn-hero" @click="composeErr = []; showCompose = true">
-          + Compose Message
+          + New Conversation
         </button>
       </div>
     </section>
 
-    <div class="tabs-bar">
-      <button
-        type="button"
-        class="tab-btn"
-        :class="{ 'is-active': activeBox === 'inbox' }"
-        @click="activeBox = 'inbox'"
-      >
-        Inbox ({{ msgStore.messages.filter((m) => m.recipient_id === auth.user?.id).length }})
-      </button>
-      <button
-        type="button"
-        class="tab-btn"
-        :class="{ 'is-active': activeBox === 'sent' }"
-        @click="activeBox = 'sent'"
-      >
-        Sent ({{ msgStore.messages.filter((m) => m.sender_id === auth.user?.id).length }})
-      </button>
-    </div>
-
-    <LoadingState v-if="msgStore.loading" message="Loading messages..." />
+    <LoadingState v-if="msgStore.loading && !msgStore.messages.length" message="Loading conversations..." />
 
     <EmptyState
-      v-else-if="!displayedMessages.length"
-      :title="activeBox === 'inbox' ? 'Your inbox is empty' : 'No sent messages yet'"
-      description="Start a conversation with your course instructor or system administrator."
-    />
+      v-else-if="!msgStore.messages.length"
+      title="No conversations yet"
+      description="Start a threaded conversation with your course instructor, student, or administrator."
+    >
+      <template #action>
+        <button type="button" class="btn btn-primary btn-sm" @click="showCompose = true">
+          + Compose Message
+        </button>
+      </template>
+    </EmptyState>
 
-    <div v-else class="stack">
-      <article
-        v-for="m in displayedMessages"
-        :key="m.id"
-        class="card msg-card"
-        :class="{ 'is-unread': !m.is_read && m.recipient_id === auth.user?.id }"
-        @click="openMessage(m.id, m.is_read, m.recipient_id)"
-      >
-        <div class="flex items-center justify-between gap-2 flex-wrap mb-2">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span v-if="!m.is_read && m.recipient_id === auth.user?.id" class="badge badge-accent">Unread</span>
-            <span v-if="m.course_code" class="badge badge-brand">{{ m.course_code }}</span>
-            <h3>{{ m.subject }}</h3>
-          </div>
-          <span class="text-xs text-muted">{{ formatDateTime(m.sent_at) }}</span>
+    <div v-else class="msg-layout">
+      <!-- Left: Thread List -->
+      <aside class="card thread-sidebar">
+        <input
+          v-model="threadSearch"
+          type="search"
+          class="form-input mb-3"
+          placeholder="Filter threads..."
+        />
+        <div class="thread-list">
+          <button
+            v-for="t in threads"
+            :key="t.key"
+            type="button"
+            class="thread-item"
+            :class="{ 'is-selected': activeThread?.key === t.key }"
+            @click="selectThread(t)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-sm">{{ t.partnerName }}</strong>
+              <span v-if="t.unreadCount > 0" class="badge badge-accent">{{ t.unreadCount }}</span>
+            </div>
+            <div class="flex items-center gap-1 flex-wrap mt-1">
+              <span class="badge badge-slate">{{ t.partnerRole }}</span>
+              <span v-if="t.courseCode" class="badge badge-brand">{{ t.courseCode }}</span>
+            </div>
+            <div class="text-xs text-muted mt-1 thread-preview">
+              {{ t.messages[t.messages.length - 1]?.subject }}
+            </div>
+          </button>
         </div>
-        <p class="text-sm">{{ m.body }}</p>
-        <div class="flex items-center justify-between gap-2 flex-wrap mt-3 text-xs text-muted">
-          <span>
-            <template v-if="activeBox === 'inbox'">
-              From: <strong>{{ m.sender_name }}</strong> ({{ m.sender_role }})
-            </template>
-            <template v-else>
-              To: <strong>{{ m.recipient_name }}</strong> ({{ m.recipient_role }})
-            </template>
-          </span>
-          <div class="flex items-center gap-2">
-            <span v-if="m.is_read && activeBox === 'inbox'">Read</span>
-            <button
-              v-if="activeBox === 'inbox'"
-              type="button"
-              class="btn btn-outline btn-sm"
-              @click.stop="openReply(m)"
-            >
-              Reply
-            </button>
+      </aside>
+
+      <!-- Right: Active Thread Conversation -->
+      <section v-if="activeThread" class="card thread-detail">
+        <div class="thread-head">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2>{{ activeThread.partnerName }}</h2>
+              <span class="badge badge-slate">{{ activeThread.partnerRole }}</span>
+              <span v-if="activeThread.courseCode" class="badge badge-brand">{{ activeThread.courseCode }}</span>
+            </div>
+            <p class="text-xs text-muted mt-1">{{ pluralize(activeThread.messages.length, 'message') }} in thread</p>
           </div>
         </div>
-      </article>
+
+        <div class="bubbles-wrap">
+          <article
+            v-for="m in activeThread.messages"
+            :key="m.id"
+            class="msg-bubble"
+            :class="m.sender_id === auth.user?.id ? 'is-mine' : 'is-theirs'"
+          >
+            <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
+              <strong class="text-xs">
+                {{ m.sender_id === auth.user?.id ? 'You' : m.sender_name }}
+              </strong>
+              <span class="text-xs text-muted">{{ formatDateTime(m.sent_at) }}</span>
+            </div>
+            <div class="text-xs fw-700 mb-1" style="opacity: 0.85">{{ m.subject }}</div>
+            <p class="text-sm">{{ m.body }}</p>
+          </article>
+        </div>
+
+        <form class="quick-reply-form" @submit.prevent="sendQuickReply">
+          <textarea
+            v-model="quickReply"
+            rows="2"
+            class="form-textarea"
+            placeholder="Write a quick reply in this thread (min 5 characters)..."
+          />
+          <button type="submit" class="btn btn-primary btn-sm" :disabled="sendingQuick">
+            {{ sendingQuick ? 'Sending...' : 'Send Reply' }}
+          </button>
+        </form>
+      </section>
     </div>
 
     <AppModal
@@ -214,11 +341,78 @@ async function handleSend() {
 </template>
 
 <style scoped>
-.msg-card {
-  cursor: pointer;
+.msg-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
 }
-.msg-card.is-unread {
-  border-left: 4px solid var(--accent-600);
-  background: var(--accent-50);
+@media (min-width: 900px) {
+  .msg-layout {
+    grid-template-columns: 320px 1fr;
+    align-items: start;
+  }
+}
+.thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 520px;
+  overflow-y: auto;
+}
+.thread-item {
+  text-align: left;
+  width: 100%;
+  padding: 0.75rem;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.thread-item.is-selected {
+  background: var(--brand-50);
+  border-color: var(--brand-500);
+}
+.thread-preview {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thread-head {
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 1rem;
+}
+.bubbles-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 440px;
+  overflow-y: auto;
+  margin-bottom: 1rem;
+}
+.msg-bubble {
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  max-width: 88%;
+}
+.msg-bubble.is-mine {
+  align-self: flex-end;
+  background: var(--brand-50);
+  border-color: var(--brand-100);
+}
+.msg-bubble.is-theirs {
+  align-self: flex-start;
+  background: var(--bg-subtle);
+}
+.quick-reply-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  align-items: flex-end;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
 }
 </style>

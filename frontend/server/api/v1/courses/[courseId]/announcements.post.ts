@@ -1,16 +1,22 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId, getUserFullName, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  nextId,
+  getUserFullName,
+  isCourseInstructor,
+  createNotificationsForMany,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['INSTRUCTOR'])
   const courseId = Number(getRouterParam(event, 'courseId'))
   const db = getDb()
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
-    throw forbidden('Only an assigned course instructor or an administrator can post announcements.')
+  if (!isCourseInstructor(courseId, user.id)) {
+    throw forbidden('Only an assigned course instructor can post announcements.')
   }
 
   const body = await readBody(event)
@@ -35,6 +41,16 @@ export default defineEventHandler(async (event) => {
     updated_at: now,
   }
   db.course_announcements.push(ann)
+
+  const studentIds = db.enrollments
+    .filter((e) => e.course_id === courseId && e.enrollment_status === 'APPROVED')
+    .map((e) => e.student_id)
+  createNotificationsForMany(studentIds, {
+    type: 'ANNOUNCEMENT',
+    title: `${course.course_code}: ${title}`,
+    subtitle: `Posted by ${getUserFullName(user.id)}`,
+    link: `/courses/${courseId}?tab=announcements`,
+  })
 
   return {
     ...ann,

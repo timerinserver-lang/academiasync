@@ -57,6 +57,32 @@ const dispositionClass = computed(() => {
       </div>
     </div>
 
+    <!-- Official Recorded Final Course Grade Banner (when finalized) -->
+    <div v-if="attainment.final_grade_status" class="official-grade-banner mt-3">
+      <div>
+        <div class="text-xs fw-700">OFFICIAL RECORDED COURSE GRADE</div>
+        <div class="text-sm mt-1">
+          <strong>
+            {{ attainment.final_grade_status === 'GRADED' && attainment.final_grade !== null
+              ? Number(attainment.final_grade).toFixed(2)
+              : 'INC (Incomplete)' }}
+          </strong>
+          <span v-if="attainment.grade_remarks" class="text-muted"> · {{ attainment.grade_remarks }}</span>
+        </div>
+      </div>
+      <span v-if="attainment.graded_at" class="text-xs text-muted">
+        Recorded {{ formatDateTime(attainment.graded_at) }}
+      </span>
+    </div>
+
+    <!-- Task Completeness Warning -->
+    <div
+      v-if="attainment.total_tasks_count && (attainment.graded_tasks_count || 0) < attainment.total_tasks_count"
+      class="text-xs text-muted mt-3"
+    >
+      Progress based on <strong>{{ attainment.graded_tasks_count || 0 }} / {{ attainment.total_tasks_count }}</strong> graded tasks so far. Remaining ungraded or missing tasks may affect final standing.
+    </div>
+
     <!-- CSU CCIS OBE Grading Disposition Banner -->
     <div class="csu-disposition-card mt-3 mb-4" :class="dispositionClass">
       <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -121,7 +147,15 @@ const dispositionClass = computed(() => {
               Domain: {{ co.domain_tag }}
             </span>
             <StatusBadge
-              :status="co.co_score_pct === null ? 'NO_DATA' : co.attained ? 'ATTAINED' : 'NOT_ATTAINED'"
+              :status="
+                co.co_score_pct === null
+                  ? 'NO_DATA'
+                  : co.attained
+                    ? 'ATTAINED'
+                    : co.intervention?.passed
+                      ? 'INTERVENTION_PASSED'
+                      : 'NOT_ATTAINED'
+              "
             />
           </div>
           <div class="co-score-readout">
@@ -138,6 +172,11 @@ const dispositionClass = computed(() => {
         <p class="text-sm mt-2">{{ co.description }}</p>
         <p v-if="co.po_mapping" class="text-xs text-muted mt-1">
           <strong>PO Alignment:</strong> {{ co.po_mapping }}
+        </p>
+        <p v-if="co.intervention" class="text-xs mt-1" style="color: var(--accent-700)">
+          <strong>Intervention / Removal Exam:</strong> {{ co.intervention.intervention_score_pct }}%
+          ({{ co.intervention.passed ? 'Passed' : 'Not Passed' }})
+          <template v-if="co.intervention.remarks"> — {{ co.intervention.remarks }}</template>
         </p>
 
         <div class="progress-wrap mt-3">
@@ -251,6 +290,17 @@ const dispositionClass = computed(() => {
 .disp-neutral {
   background: var(--bg-subtle);
   border-color: var(--border-subtle);
+}
+.official-grade-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+  background: var(--brand-50);
+  border: 1.5px solid var(--brand-100);
+  border-radius: var(--radius-md);
 }
 .csu-scale-wrap {
   padding-top: 0.75rem;

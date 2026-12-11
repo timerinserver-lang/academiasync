@@ -1,15 +1,20 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { fullNameOf } from '../common/mappers';
 
 @Injectable()
 export class AssignmentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+  ) {}
 
   private mapAssignment(a: any, actor: any) {
     const mySub =
@@ -62,6 +67,11 @@ export class AssignmentsService {
             percentage_score: mySub.percentageScore ? Number(mySub.percentageScore) : null,
             performance_status: mySub.performanceStatus,
             feedback: mySub.feedback,
+            rubric_scores: (mySub.rubricScores || []).map((rs: any) => ({
+              rubric_id: rs.rubricId,
+              points_awarded: rs.pointsAwarded,
+              comment: rs.comment ?? undefined,
+            })),
             submitted_at: mySub.submittedAt,
             graded_at: mySub.gradedAt,
             attachments: (mySub.attachments || []).map((att: any) => ({
@@ -92,9 +102,23 @@ export class AssignmentsService {
     };
   }
 
+  private async ensureStudentEnrolled(courseId: number, actor: any) {
+    if (actor.role !== 'STUDENT') return;
+    const enr = await this.prisma.enrollment.findUnique({
+      where: { studentId_courseId: { studentId: actor.sub, courseId } },
+    });
+    if (!enr || enr.enrollmentStatus !== 'APPROVED') {
+      throw new ForbiddenException(
+        'You must have an APPROVED enrollment in this course to view assignments.',
+      );
+    }
+  }
+
   async listForCourse(courseId: number, actor: any) {
     const course = await this.prisma.course.findUnique({ where: { id: courseId } });
     if (!course) throw new NotFoundException('Course not found.');
+    await this.ensureStudentEnrolled(courseId, actor);
+
     const rows = await this.prisma.assignment.findMany({
       where: { courseId },
       include: {
@@ -102,7 +126,7 @@ export class AssignmentsService {
         outcome: true,
         module: true,
         rubrics: true,
-        submissions: { include: { attachments: true } },
+        submissions: { include: { attachments: true, rubricScores: true } },
       },
       orderBy: { id: 'asc' },
     });
@@ -120,6 +144,7 @@ export class AssignmentsService {
         submissions: {
           include: {
             attachments: true,
+            rubricScores: true,
             gradedBy: { include: { profile: true } },
             histories: {
               include: { actedBy: { include: { profile: true } } },
@@ -130,6 +155,7 @@ export class AssignmentsService {
       },
     });
     if (!a) throw new NotFoundException('Assignment not found.');
+    await this.ensureStudentEnrolled(a.courseId, actor);
     return this.mapAssignment(a, actor);
   }
 
@@ -194,8 +220,8 @@ export class AssignmentsService {
     const isAssigned =
       course.instructorId === actor.sub ||
       course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
-      throw new ForbiddenException('Only an assigned course instructor or an administrator can create assignments.');
+    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
+      throw new ForbiddenException('Only an assigned course instructor can create assignments.');
     }
 
     const title = String(dto.title || '').trim();
@@ -203,7 +229,10 @@ export class AssignmentsService {
     const coId = Number(dto.coId || dto.co_id);
     const moduleId = dto.moduleId || dto.module_id ? Number(dto.moduleId || dto.module_id) : null;
     const category = String(dto.category || 'ACTIVITY').toUpperCase();
-    const domainTag = dto.domainTag || dto.domain_tag ? String(dto.domainTag || dto.domain_tag).trim().toUpperCase() : 'C/P';
+    const domainTag =
+      dto.domainTag || dto.domain_tag
+        ? String(dto.domainTag || dto.domain_tag).trim().toUpperCase()
+        : 'C/P';
     const maxScore = Number(dto.maxScore ?? dto.max_score);
     const passingScore = Number(dto.passingScore ?? dto.passing_score ?? Math.ceil(maxScore * 0.6));
     const weightPercentage = Number(dto.weightPercentage ?? dto.weight_percentage ?? 25);
@@ -212,11 +241,18 @@ export class AssignmentsService {
     if (title.length < 3) throw new BadRequestException('Title must be at least 3 characters.');
     const co = await this.prisma.courseOutcome.findFirst({ where: { id: coId, courseId } });
     if (!co) throw new BadRequestException('A valid Course Outcome (co_id) belonging to this course is required.');
+    if (moduleId) {
+      const mod = await this.prisma.courseModule.findFirst({ where: { id: moduleId, courseId } });
+      if (!mod) throw new BadRequestException('Selected module does not belong to this course.');
+    }
     if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
       throw new BadRequestException('Category must be QUIZ, ACTIVITY, LABORATORY, PROJECT, EXAM, or PRESENTATION.');
     }
     if (!Number.isInteger(maxScore) || maxScore < 1) {
       throw new BadRequestException('max_score must be a positive integer.');
+    }
+    if (!Number.isInteger(passingScore) || passingScore < 0 || passingScore > maxScore) {
+      throw new BadRequestException(`passing_score must be between 0 and max_score (${maxScore}).`);
     }
     if (!dueDateStr || Number.isNaN(Date.parse(dueDateStr))) {
       throw new BadRequestException('A valid due_date is required.');
@@ -224,7 +260,10 @@ export class AssignmentsService {
 
     const rawRubrics = Array.isArray(dto.rubrics) ? dto.rubrics : [];
     if (rawRubrics.length > 0) {
-      const sumPts = rawRubrics.reduce((acc: number, r: any) => acc + Number(r.maxPoints ?? r.max_points ?? 0), 0);
+      const sumPts = rawRubrics.reduce(
+        (acc: number, r: any) => acc + Number(r.maxPoints ?? r.max_points ?? 0),
+        0,
+      );
       if (sumPts !== maxScore) {
         throw new BadRequestException(
           `Sum of rubric criteria points (${sumPts}) must equal assignment max score (${maxScore}).`,
@@ -260,6 +299,189 @@ export class AssignmentsService {
       include: { course: true, outcome: true, module: true, rubrics: true, submissions: true },
     });
 
+    const enrolled = await this.prisma.enrollment.findMany({
+      where: { courseId, enrollmentStatus: 'APPROVED' },
+      select: { studentId: true },
+    });
+    await this.notifications.createForMany(
+      enrolled.map((e) => e.studentId),
+      {
+        type: 'NEW_ASSIGNMENT',
+        title: `${course.courseCode}: New ${category.toLowerCase()} — ${title}`,
+        subtitle: `Mapped to ${co.coCode} · Due ${new Date(dueDateStr).toLocaleDateString()}`,
+        link: `/assignments/${created.id}`,
+      },
+    );
+
     return this.mapAssignment(created, actor);
+  }
+
+  async update(id: number, dto: any, actor: any) {
+    const existing = await this.prisma.assignment.findUnique({
+      where: { id },
+      include: {
+        course: { include: { instructors: true } },
+        submissions: { select: { id: true, submissionStatus: true } },
+        rubrics: true,
+      },
+    });
+    if (!existing) throw new NotFoundException('Assignment not found.');
+    const isAssigned =
+      existing.course.instructorId === actor.sub ||
+      existing.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
+      throw new ForbiddenException('Only an assigned course instructor can edit assignments.');
+    }
+
+    const hasGraded = existing.submissions.some((s) => s.submissionStatus === 'GRADED');
+    const title = dto.title !== undefined ? String(dto.title).trim() : existing.title;
+    if (title.length < 3) throw new BadRequestException('Title must be at least 3 characters.');
+
+    const coId = dto.co_id !== undefined || dto.coId !== undefined ? Number(dto.co_id ?? dto.coId) : existing.coId;
+    const co = await this.prisma.courseOutcome.findFirst({
+      where: { id: coId, courseId: existing.courseId },
+    });
+    if (!co) throw new BadRequestException('A valid Course Outcome belonging to this course is required.');
+
+    let moduleId = existing.moduleId;
+    if (dto.module_id !== undefined || dto.moduleId !== undefined) {
+      const rawMod = dto.module_id ?? dto.moduleId;
+      moduleId = rawMod ? Number(rawMod) : null;
+      if (moduleId) {
+        const mod = await this.prisma.courseModule.findFirst({
+          where: { id: moduleId, courseId: existing.courseId },
+        });
+        if (!mod) throw new BadRequestException('Selected module does not belong to this course.');
+      }
+    }
+
+    const category = dto.category ? String(dto.category).toUpperCase() : existing.category;
+    if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
+      throw new BadRequestException('Invalid assignment category.');
+    }
+
+    const maxScore =
+      dto.max_score !== undefined || dto.maxScore !== undefined
+        ? Number(dto.max_score ?? dto.maxScore)
+        : existing.maxScore;
+    const passingScore =
+      dto.passing_score !== undefined || dto.passingScore !== undefined
+        ? Number(dto.passing_score ?? dto.passingScore)
+        : existing.passingScore;
+    const weightPercentage =
+      dto.weight_percentage !== undefined || dto.weightPercentage !== undefined
+        ? Number(dto.weight_percentage ?? dto.weightPercentage)
+        : Number(existing.weightPercentage);
+
+    if (!Number.isInteger(maxScore) || maxScore < 1) {
+      throw new BadRequestException('max_score must be a positive integer.');
+    }
+    if (!Number.isInteger(passingScore) || passingScore < 0 || passingScore > maxScore) {
+      throw new BadRequestException(`passing_score must be between 0 and ${maxScore}.`);
+    }
+    if (hasGraded && maxScore !== existing.maxScore) {
+      throw new ConflictException('Cannot change max_score after submissions have been graded.');
+    }
+
+    const dueDateStr = dto.due_date ?? dto.dueDate;
+    const dueDate = dueDateStr ? new Date(dueDateStr) : existing.dueDate;
+    if (dueDateStr && Number.isNaN(dueDate.getTime())) {
+      throw new BadRequestException('A valid due_date is required.');
+    }
+
+    const rawRubrics = Array.isArray(dto.rubrics) ? dto.rubrics : null;
+    if (rawRubrics) {
+      if (hasGraded) {
+        throw new ConflictException('Cannot replace rubric criteria after submissions have been graded.');
+      }
+      if (rawRubrics.length > 0) {
+        const sumPts = rawRubrics.reduce(
+          (acc: number, r: any) => acc + Number(r.maxPoints ?? r.max_points ?? 0),
+          0,
+        );
+        if (sumPts !== maxScore) {
+          throw new BadRequestException(
+            `Sum of rubric criteria points (${sumPts}) must equal max score (${maxScore}).`,
+          );
+        }
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (rawRubrics) {
+        await tx.assignmentRubric.deleteMany({ where: { assignmentId: id } });
+      }
+      return tx.assignment.update({
+        where: { id },
+        data: {
+          title,
+          description:
+            dto.description !== undefined
+              ? dto.description
+                ? String(dto.description).trim()
+                : null
+              : existing.description,
+          coId,
+          moduleId,
+          category: category as any,
+          domainTag:
+            dto.domain_tag !== undefined || dto.domainTag !== undefined
+              ? String((dto.domain_tag ?? dto.domainTag) || 'C/P').trim().toUpperCase()
+              : existing.domainTag,
+          maxScore,
+          passingScore,
+          weightPercentage,
+          dueDate,
+          ...(rawRubrics
+            ? {
+                rubrics: {
+                  create: rawRubrics.map((r: any) => {
+                    const pts = Number(r.maxPoints ?? r.max_points);
+                    return {
+                      criterionTitle: String(r.criterionTitle || r.criterion_title || 'Criterion').trim(),
+                      criterionDesc: r.criterionDesc || r.criterion_desc || null,
+                      maxPoints: pts,
+                      weightPct: Number(r.weightPct ?? r.weight_pct ?? ((pts / maxScore) * 100).toFixed(2)),
+                    };
+                  }),
+                },
+              }
+            : {}),
+        },
+        include: {
+          course: true,
+          outcome: true,
+          module: true,
+          rubrics: true,
+          submissions: { include: { attachments: true, rubricScores: true } },
+        },
+      });
+    });
+
+    return this.mapAssignment(updated, actor);
+  }
+
+  async remove(id: number, actor: any) {
+    const existing = await this.prisma.assignment.findUnique({
+      where: { id },
+      include: {
+        course: { include: { instructors: true } },
+        submissions: { select: { id: true } },
+      },
+    });
+    if (!existing) throw new NotFoundException('Assignment not found.');
+    const isAssigned =
+      existing.course.instructorId === actor.sub ||
+      existing.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
+      throw new ForbiddenException('Only an assigned course instructor can delete assignments.');
+    }
+    if (existing.submissions.length > 0) {
+      throw new ConflictException(
+        `Cannot delete "${existing.title}" because ${existing.submissions.length} student submission(s) exist.`,
+      );
+    }
+    await this.prisma.assignment.delete({ where: { id } });
+    return { message: 'Assignment deleted.' };
   }
 }

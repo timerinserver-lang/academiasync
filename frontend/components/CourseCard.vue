@@ -88,6 +88,9 @@ watch(
     <!-- Card Body -->
     <div class="gc-body">
       <div class="gc-chips">
+        <span v-if="course.academic_term" class="badge badge-info">
+          {{ course.academic_term }}
+        </span>
         <span v-if="course.co_count !== undefined" class="badge badge-accent">
           {{ pluralize(course.co_count, 'CO') }}
         </span>

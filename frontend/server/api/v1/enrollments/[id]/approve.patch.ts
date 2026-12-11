@@ -1,10 +1,10 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
-import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
+import { getDb, getUserFullName, isCourseInstructor, createNotification } from '~/server/utils/db'
+import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 import type { EnrollmentStatus } from '~/types'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['INSTRUCTOR'])
   const id = Number(getRouterParam(event, 'id'))
   const db = getDb()
 
@@ -14,19 +14,31 @@ export default defineEventHandler(async (event) => {
   const course = db.courses.find((c) => c.id === enrollment.course_id)
   if (!course) throw notFound('Associated course not found.')
 
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(course.id, user.id)) {
-    throw forbidden('Only an assigned faculty-in-charge or an administrator can approve enrollments.')
+  if (!isCourseInstructor(course.id, user.id)) {
+    throw forbidden('Only an assigned faculty-in-charge can update enrollment statuses.')
+  }
+  if (enrollment.final_grade_status) {
+    throw conflict('Enrollment status cannot be changed after a final grade is recorded.')
   }
 
   const body = await readBody(event)
   const nextStatus = String(body?.enrollment_status || 'APPROVED').toUpperCase() as EnrollmentStatus
-  if (!['APPROVED', 'REJECTED', 'DROPPED', 'PENDING'].includes(nextStatus)) {
-    throw badRequest('enrollment_status must be APPROVED, REJECTED, DROPPED, or PENDING.')
+  if (!['APPROVED', 'REJECTED', 'DROPPED', 'WITHDRAWN', 'PENDING'].includes(nextStatus)) {
+    throw badRequest('enrollment_status must be APPROVED, REJECTED, DROPPED, WITHDRAWN, or PENDING.')
   }
+  const status_reason = body?.status_reason ? String(body.status_reason).trim() : null
 
   enrollment.enrollment_status = nextStatus
-  enrollment.faculty_in_charge_id = user.role === 'INSTRUCTOR' ? user.id : course.instructor_id
+  enrollment.status_reason = status_reason
+  enrollment.faculty_in_charge_id = user.id
   enrollment.enrolled_at = new Date().toISOString()
+
+  createNotification(enrollment.student_id, {
+    type: `ENROLLMENT_${nextStatus}`,
+    title: `${course.course_code}: Enrollment ${nextStatus.toLowerCase()}`,
+    subtitle: status_reason || `Updated by ${getUserFullName(user.id)}`,
+    link: `/courses/${course.id}`,
+  })
 
   return {
     ...enrollment,

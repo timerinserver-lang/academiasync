@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -30,7 +32,7 @@ export class CourseAssignmentsController {
   }
 
   @Post()
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   create(
     @Param('courseId', ParseIntPipe) courseId: number,
     @Body() dto: any,
@@ -55,5 +57,21 @@ export class AssignmentsController {
   @Get(':id')
   getOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: any) {
     return this.service.getOne(id, actor);
+  }
+
+  @Patch(':id')
+  @Roles('INSTRUCTOR')
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.update(id, dto, actor);
+  }
+
+  @Delete(':id')
+  @Roles('INSTRUCTOR')
+  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: any) {
+    return this.service.remove(id, actor);
   }
 }

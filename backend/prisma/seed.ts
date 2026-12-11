@@ -113,6 +113,28 @@ async function main() {
     },
   });
 
+  const pendingStudent = await prisma.user.upsert({
+    where: { email: 'pending@example.com' },
+    update: {},
+    create: {
+      email: 'pending@example.com',
+      passwordHash: defaultPasswordHash,
+      role: 'STUDENT',
+      verificationStatus: 'PENDING_VERIFICATION',
+      verificationProofUrl: '/api/v1/submissions/files/seed-student-cor.pdf',
+      verificationProofName: 'carlo-mendoza-cor-2026.pdf',
+      profile: {
+        create: {
+          firstName: 'Carlo',
+          lastName: 'Mendoza',
+          institutionalId: '2026-01409',
+          department: 'CCIS',
+          programOrTitle: 'BSIT - 3A',
+        },
+      },
+    },
+  });
+
   const ite18 = await prisma.course.upsert({
     where: { courseCode: 'ITE-18-AIEM1' },
     update: {},
@@ -121,6 +143,8 @@ async function main() {
       title: 'Application Development and Emerging Technologies',
       description:
         'Design and build full-stack, component-based web applications with RESTful APIs, normalized databases, RBAC security, and OBE assessment workflows.',
+      academicTerm: 'AY 2025-2026 · 2nd Semester',
+      joinCode: 'ITE18A',
       instructorId: ramon.id,
     },
   });
@@ -148,6 +172,8 @@ async function main() {
       title: 'Advanced Database Management Systems',
       description:
         'Practical study of advanced SQL queries, Database Design & Modeling (ER normalization 1NF-BCNF, views, indexing), Functions, Stored Procedures, Triggers, RBAC Security, Backup & Recovery, and NoSQL architectures. (F-CID-010 Rev.3)',
+      academicTerm: 'AY 2025-2026 · 2nd Semester',
+      joinCode: 'IT108A',
       instructorId: maria.id,
     },
   });
@@ -306,7 +332,7 @@ async function main() {
   }
 
   console.log(
-    `Seeded admin (${admin.email}), instructors (${ramon.email}, ${maria.email}), students (${jane.email}, ${mark.email}), and courses (${ite18.courseCode}, ${it108.courseCode}).`,
+    `Seeded admin (${admin.email}), instructors (${ramon.email}, ${maria.email}), students (${jane.email}, ${mark.email}, pending: ${pendingStudent.email}), and courses (${ite18.courseCode}, ${it108.courseCode}).`,
   );
 }
 

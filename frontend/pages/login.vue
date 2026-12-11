@@ -28,6 +28,10 @@ async function onSubmit() {
   if (!validateAll()) return
   try {
     await auth.login(form.email, form.password)
+    if (!auth.isVerified) {
+      await router.push('/pending-verification')
+      return
+    }
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
     await router.push(redirect)
   } catch (err) {
@@ -99,8 +103,11 @@ async function quickLogin(email: string) {
         <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('maria@example.com')">
           Instructor (Maria)
         </button>
-        <button type="button" class="btn btn-outline btn-sm demo-btn demo-btn-full" @click="quickLogin('admin@example.com')">
+        <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('admin@example.com')">
           Admin (Ana)
+        </button>
+        <button type="button" class="btn btn-outline btn-sm demo-btn" @click="quickLogin('pending@example.com')">
+          Pending Student (Carlo)
         </button>
       </div>
     </div>

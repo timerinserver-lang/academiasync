@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Role, User } from '~/types'
+import { useAuthStore } from '~/stores/auth'
 import { useCoursesStore } from '~/stores/courses'
 
 definePageMeta({
@@ -7,10 +8,17 @@ definePageMeta({
   roles: ['ADMIN'],
 })
 
+const auth = useAuthStore()
 const { request } = useApi()
 const coursesStore = useCoursesStore()
+const route = useRoute()
+const toast = useToast()
+
 const users = ref<User[]>([])
-const roleFilter = ref<string>('ALL')
+const roleFilter = ref<string>(
+  route.query.filter === 'PENDING_VERIFICATION' ? 'PENDING_VERIFICATION' : 'ALL'
+)
+const searchQuery = ref('')
 const loading = ref(true)
 const showModal = ref(false)
 const assignInstructorTarget = ref<User | null>(null)
@@ -18,6 +26,35 @@ const creating = ref(false)
 const errList = ref<string[]>([])
 const successMsg = ref('')
 const courseSearch = ref('')
+const busyUserId = ref<number | null>(null)
+
+// Proof Preview Modal
+const previewProof = ref<{ file_name: string; file_url: string } | null>(null)
+
+// Reject Student Verification Modal
+const rejectModal = reactive({
+  open: false,
+  user: null as User | null,
+  notes: '',
+  saving: false,
+  errors: [] as string[],
+})
+
+// Edit User Modal
+const editModal = reactive({
+  open: false,
+  userId: 0,
+  email: '',
+  first_name: '',
+  last_name: '',
+  role: 'STUDENT' as Role,
+  institutional_id: '',
+  department: '',
+  program_or_title: '',
+  password: '',
+  saving: false,
+  errors: [] as string[],
+})
 
 const form = reactive({
   first_name: '',
@@ -31,6 +68,13 @@ const form = reactive({
   course_ids: [] as number[],
   primary_course_ids: [] as number[],
 })
+
+const pendingVerificationCount = computed(
+  () =>
+    users.value.filter(
+      (u) => u.role === 'STUDENT' && u.verification_status === 'PENDING_VERIFICATION'
+    ).length
+)
 
 const filteredCourses = computed(() => {
   const q = courseSearch.value.trim().toLowerCase()
@@ -88,6 +132,111 @@ function closeProvisionModal() {
   courseSearch.value = ''
 }
 
+function openEditModal(u: User) {
+  editModal.open = true
+  editModal.userId = u.id
+  editModal.email = u.email
+  editModal.first_name = u.profile.first_name
+  editModal.last_name = u.profile.last_name
+  editModal.role = u.role
+  editModal.institutional_id = u.profile.institutional_id || ''
+  editModal.department = u.profile.department || ''
+  editModal.program_or_title = u.profile.program_or_title || ''
+  editModal.password = ''
+  editModal.errors = []
+}
+
+async function saveEditUser() {
+  editModal.errors = []
+  editModal.saving = true
+  try {
+    await request(`/users/${editModal.userId}`, {
+      method: 'PATCH',
+      body: {
+        first_name: editModal.first_name.trim(),
+        last_name: editModal.last_name.trim(),
+        role: editModal.role,
+        institutional_id: editModal.institutional_id.trim() || null,
+        department: editModal.department.trim() || null,
+        program_or_title: editModal.program_or_title.trim() || null,
+        ...(editModal.password.trim() ? { password: editModal.password } : {}),
+      },
+    })
+    editModal.open = false
+    toast.success('User account updated.')
+    await loadUsers()
+  } catch (err) {
+    editModal.errors = extractApiError(err)
+  } finally {
+    editModal.saving = false
+  }
+}
+
+async function toggleUserActive(u: User) {
+  busyUserId.value = u.id
+  try {
+    await request(`/users/${u.id}`, {
+      method: 'PATCH',
+      body: { is_active: !u.is_active },
+    })
+    toast.show(
+      `${u.profile.first_name} ${u.profile.last_name} is now ${!u.is_active ? 'Active' : 'Inactive'}.`,
+      !u.is_active ? 'success' : 'warning'
+    )
+    await loadUsers()
+  } catch (err) {
+    toast.error(extractApiError(err)[0])
+  } finally {
+    busyUserId.value = null
+  }
+}
+
+async function verifyStudent(u: User) {
+  busyUserId.value = u.id
+  try {
+    await request(`/users/${u.id}/verify`, {
+      method: 'PATCH',
+      body: { status: 'VERIFIED' },
+    })
+    toast.success(`${u.profile.first_name} ${u.profile.last_name} verified! Student access is now unlocked.`)
+    await loadUsers()
+  } catch (err) {
+    toast.error(extractApiError(err)[0])
+  } finally {
+    busyUserId.value = null
+  }
+}
+
+function openRejectModal(u: User) {
+  rejectModal.open = true
+  rejectModal.user = u
+  rejectModal.notes = ''
+  rejectModal.errors = []
+}
+
+async function confirmRejectStudent() {
+  if (!rejectModal.user) return
+  rejectModal.errors = []
+  if (rejectModal.notes.trim().length < 3) {
+    rejectModal.errors = ['Please enter a brief reason (e.g. Unclear COR or ID mismatch).']
+    return
+  }
+  rejectModal.saving = true
+  try {
+    await request(`/users/${rejectModal.user.id}/verify`, {
+      method: 'PATCH',
+      body: { status: 'REJECTED', notes: rejectModal.notes.trim() },
+    })
+    toast.warning(`Verification rejected for ${rejectModal.user.profile.first_name} ${rejectModal.user.profile.last_name}.`)
+    rejectModal.open = false
+    await loadUsers()
+  } catch (err) {
+    rejectModal.errors = extractApiError(err)
+  } finally {
+    rejectModal.saving = false
+  }
+}
+
 async function loadUsers() {
   loading.value = true
   try {
@@ -101,9 +250,23 @@ onMounted(async () => {
   await Promise.all([loadUsers(), coursesStore.fetchCourses().catch(() => {})])
 })
 
-const filteredUsers = computed(() =>
-  roleFilter.value === 'ALL' ? users.value : users.value.filter((u) => u.role === roleFilter.value)
-)
+const filteredUsers = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return users.value.filter((u) => {
+    let matchesRole = true
+    if (roleFilter.value === 'PENDING_VERIFICATION') {
+      matchesRole = u.role === 'STUDENT' && u.verification_status === 'PENDING_VERIFICATION'
+    } else if (roleFilter.value !== 'ALL') {
+      matchesRole = u.role === roleFilter.value
+    }
+    const matchesSearch =
+      !q ||
+      `${u.profile.first_name} ${u.profile.last_name}`.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      (u.profile.institutional_id || '').toLowerCase().includes(q)
+    return matchesRole && matchesSearch
+  })
+})
 
 async function handleProvision() {
   errList.value = []
@@ -148,8 +311,8 @@ async function handleProvision() {
       <div class="hero-row">
         <div>
           <span class="badge badge-purple mb-2">ADMINISTRATOR</span>
-          <h1>User Account Governance</h1>
-          <p class="mt-1">Provision Instructor, Administrator, and Student accounts across the platform.</p>
+          <h1>User Account Governance &amp; Student Verification</h1>
+          <p class="mt-1">Verify student identities, provision faculty/admin accounts, and manage active status.</p>
         </div>
         <button type="button" class="btn btn-hero" @click="openProvisionModal">
           + Provision Account
@@ -159,17 +322,41 @@ async function handleProvision() {
 
     <AlertBanner v-if="successMsg" type="success" :messages="successMsg" />
 
-    <div class="flex flex-wrap gap-2 mb-4">
-      <button
-        v-for="r in ['ALL', 'STUDENT', 'INSTRUCTOR', 'ADMIN']"
-        :key="r"
-        type="button"
-        class="pill-btn"
-        :class="{ active: roleFilter === r }"
-        @click="roleFilter = r"
-      >
-        {{ r === 'ALL' ? `All Users (${users.length})` : r }}
-      </button>
+    <div class="users-toolbar mb-4">
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="pill-btn"
+          :class="{ active: roleFilter === 'ALL' }"
+          @click="roleFilter = 'ALL'"
+        >
+          All Users ({{ users.length }})
+        </button>
+        <button
+          type="button"
+          class="pill-btn"
+          :class="{ active: roleFilter === 'PENDING_VERIFICATION' }"
+          @click="roleFilter = 'PENDING_VERIFICATION'"
+        >
+          Pending Verification ({{ pendingVerificationCount }})
+        </button>
+        <button
+          v-for="r in ['STUDENT', 'INSTRUCTOR', 'ADMIN']"
+          :key="r"
+          type="button"
+          class="pill-btn"
+          :class="{ active: roleFilter === r }"
+          @click="roleFilter = r"
+        >
+          {{ r }}
+        </button>
+      </div>
+      <input
+        v-model="searchQuery"
+        type="search"
+        class="form-input users-search"
+        placeholder="Search name, email, or ID..."
+      />
     </div>
 
     <LoadingState v-if="loading" message="Loading directory..." />
@@ -182,6 +369,7 @@ async function handleProvision() {
             <th>Email</th>
             <th>Role</th>
             <th>Institutional ID</th>
+            <th>Verification</th>
             <th>Department / Program</th>
             <th>Assigned Courses</th>
             <th>Status</th>
@@ -194,6 +382,19 @@ async function handleProvision() {
             <td class="text-sm">{{ u.email }}</td>
             <td><StatusBadge :status="u.role" /></td>
             <td class="text-sm">{{ u.profile.institutional_id || '—' }}</td>
+            <td>
+              <div class="flex flex-col gap-1">
+                <StatusBadge :status="u.verification_status || 'VERIFIED'" />
+                <button
+                  v-if="u.verification_proof_url"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  @click="previewProof = { file_name: u.verification_proof_name || 'verification-proof.pdf', file_url: u.verification_proof_url }"
+                >
+                  Preview Proof
+                </button>
+              </div>
+            </td>
             <td class="text-sm text-muted">
               {{ u.profile.department || '—' }} · {{ u.profile.program_or_title || '—' }}
             </td>
@@ -218,15 +419,47 @@ async function handleProvision() {
               </span>
             </td>
             <td class="cell-nowrap">
-              <button
-                v-if="u.role === 'INSTRUCTOR' && u.is_active"
-                type="button"
-                class="btn btn-outline btn-sm"
-                @click="assignInstructorTarget = u"
-              >
-                Assign Courses
-              </button>
-              <span v-else class="text-xs text-muted">—</span>
+              <div class="flex items-center gap-1 flex-wrap">
+                <template v-if="u.role === 'STUDENT' && u.verification_status !== 'VERIFIED'">
+                  <button
+                    type="button"
+                    class="btn btn-success btn-xs"
+                    :disabled="busyUserId === u.id"
+                    @click="verifyStudent(u)"
+                  >
+                    Verify
+                  </button>
+                  <button
+                    v-if="u.verification_status === 'PENDING_VERIFICATION'"
+                    type="button"
+                    class="btn btn-danger btn-xs"
+                    :disabled="busyUserId === u.id"
+                    @click="openRejectModal(u)"
+                  >
+                    Reject
+                  </button>
+                </template>
+                <button
+                  v-if="u.role === 'INSTRUCTOR' && u.is_active"
+                  type="button"
+                  class="btn btn-outline btn-xs"
+                  @click="assignInstructorTarget = u"
+                >
+                  Courses
+                </button>
+                <button type="button" class="btn btn-outline btn-xs" @click="openEditModal(u)">
+                  Edit
+                </button>
+                <button
+                  v-if="u.id !== auth.user?.id"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  :disabled="busyUserId === u.id"
+                  @click="toggleUserActive(u)"
+                >
+                  {{ u.is_active ? 'Deactivate' : 'Activate' }}
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -239,6 +472,84 @@ async function handleProvision() {
       @close="assignInstructorTarget = null"
       @saved="loadUsers"
     />
+
+    <SubmissionFilePreviewModal
+      :open="Boolean(previewProof)"
+      :file="previewProof"
+      @close="previewProof = null"
+    />
+
+    <!-- Reject Student Verification Modal -->
+    <AppModal
+      :open="rejectModal.open"
+      title="Reject Student Verification"
+      :subtitle="rejectModal.user ? `${rejectModal.user.profile.first_name} ${rejectModal.user.profile.last_name} (${rejectModal.user.profile.institutional_id || rejectModal.user.email})` : ''"
+      @close="rejectModal.open = false"
+    >
+      <AlertBanner v-if="rejectModal.errors.length" type="error" :messages="rejectModal.errors" />
+      <form @submit.prevent="confirmRejectStudent">
+        <FormField
+          v-model="rejectModal.notes"
+          name="reject_notes"
+          label="Reason / Required Fix"
+          type="textarea"
+          :rows="3"
+          placeholder="e.g. Student ID does not match COR document, please re-upload a clearer copy."
+          required
+        />
+        <div class="flex justify-between mt-4">
+          <button type="button" class="btn btn-ghost" @click="rejectModal.open = false">Cancel</button>
+          <button type="submit" class="btn btn-danger" :disabled="rejectModal.saving">
+            {{ rejectModal.saving ? 'Rejecting...' : 'Confirm Reject' }}
+          </button>
+        </div>
+      </form>
+    </AppModal>
+
+    <!-- Edit User Modal -->
+    <AppModal
+      :open="editModal.open"
+      title="Edit User Account"
+      :subtitle="editModal.email"
+      @close="editModal.open = false"
+    >
+      <AlertBanner v-if="editModal.errors.length" type="error" :messages="editModal.errors" />
+      <form @submit.prevent="saveEditUser">
+        <div class="form-grid-2">
+          <FormField v-model="editModal.first_name" name="ed_fn" label="First Name" required />
+          <FormField v-model="editModal.last_name" name="ed_ln" label="Last Name" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="ed-role" class="form-label">Role *</label>
+            <select id="ed-role" v-model="editModal.role" class="form-select">
+              <option value="STUDENT">STUDENT</option>
+              <option value="INSTRUCTOR">INSTRUCTOR</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
+          </div>
+          <FormField v-model="editModal.institutional_id" name="ed_id" label="Institutional ID" />
+        </div>
+        <div class="form-grid-2">
+          <FormField v-model="editModal.department" name="ed_dept" label="Department" />
+          <FormField v-model="editModal.program_or_title" name="ed_prog" label="Program / Academic Title" />
+        </div>
+        <FormField
+          v-model="editModal.password"
+          name="ed_pwd"
+          label="Reset Password (Optional)"
+          type="password"
+          placeholder="Leave blank to keep current password"
+          hint="If entered: min 8 chars, 1 uppercase, 1 number."
+        />
+        <div class="flex justify-between mt-4">
+          <button type="button" class="btn btn-ghost" @click="editModal.open = false">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="editModal.saving">
+            {{ editModal.saving ? 'Saving...' : 'Save Changes' }}
+          </button>
+        </div>
+      </form>
+    </AppModal>
 
     <AppModal :open="showModal" :wide="form.role === 'INSTRUCTOR'" title="Provision New User Account" @close="closeProvisionModal">
       <AlertBanner v-if="errList.length" type="error" :messages="errList" />
@@ -338,6 +649,21 @@ async function handleProvision() {
 </template>
 
 <style scoped>
+.users-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+@media (min-width: 768px) {
+  .users-toolbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+.users-search {
+  max-width: 280px;
+}
 .pill-btn {
   min-height: 36px;
   padding: 0.3rem 0.85rem;

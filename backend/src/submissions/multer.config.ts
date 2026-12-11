@@ -81,6 +81,25 @@ export const submissionMulterOptions: MulterOptions = {
   },
 };
 
+export const verificationProofMulterOptions: MulterOptions = {
+  storage: submissionMulterOptions.storage,
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!['.pdf', '.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+      return cb(
+        new BadRequestException(
+          'Verification proof must be a PDF or image file (PDF, PNG, JPG, JPEG, WEBP).',
+        ),
+        false,
+      );
+    }
+    cb(null, true);
+  },
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB max
+  },
+};
+
 export function toUploadedFileMeta(file: Express.Multer.File) {
   const ext = path.extname(file.originalname || '').replace('.', '').toUpperCase() || 'FILE';
   return {

@@ -189,6 +189,17 @@ function seedSampleFiles(store: Map<string, StoredUploadFile>, uploadsDir: strin
         '3. Implemented PostgreSQL views, indexing, and role-based access privileges.',
       ]),
     },
+    'seed-student-cor.pdf': {
+      fileName: 'carlo-mendoza-cor-2026.pdf',
+      mimeType: 'application/pdf',
+      data: buildSamplePdf('Caraga State University - Certificate of Registration (AY 2025-2026)', [
+        'Student Name: Carlo Mendoza',
+        'Student ID: 2026-01409 | Program: BSIT - 3A | College: CCIS',
+        'Enrollment Status: Officially Enrolled (2nd Semester AY 2025-2026)',
+        'Subjects: ITE-18-AIEM1, IT 108, IT-101',
+        'Registrar Verification Stamp: CSU-REG-2026-01409',
+      ]),
+    },
   }
 
   for (const [key, item] of Object.entries(samples)) {

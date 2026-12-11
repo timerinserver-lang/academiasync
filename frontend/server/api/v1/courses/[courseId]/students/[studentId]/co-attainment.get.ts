@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 import {
   computeCsuGradingSummary,
@@ -18,19 +18,28 @@ export default defineEventHandler((event): StudentCOAttainment => {
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
 
-  if (user.role === 'STUDENT' && user.id !== studentId) {
-    throw forbidden('Students can only view their own Course Outcome attainment.')
+  if (user.role === 'STUDENT') {
+    if (user.id !== studentId) {
+      throw forbidden('Students can only view their own Course Outcome attainment.')
+    }
+    const myEnr = db.enrollments.find((e) => e.course_id === courseId && e.student_id === user.id)
+    if (!myEnr || myEnr.enrollment_status !== 'APPROVED') {
+      throw forbidden('You must be enrolled (APPROVED) in this course to view your CO report.')
+    }
   }
-  const isAssignedInstructor =
-    course.instructor_id === user.id ||
-    db.course_instructors.some((ci) => ci.course_id === courseId && ci.instructor_id === user.id)
-  if (user.role === 'INSTRUCTOR' && !isAssignedInstructor) {
+  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
     throw forbidden('Instructors can only view CO attainment for their assigned courses.')
   }
 
+  const enr = db.enrollments.find((e) => e.course_id === courseId && e.student_id === studentId) || null
   const outcomes = db.course_outcomes.filter((co) => co.course_id === courseId)
+
+  let graded_tasks_count = 0
+  let total_tasks_count = 0
+
   const items: COAttainmentItem[] = outcomes.map((co, idx) => {
     const coAssignments = db.assignments.filter((a) => a.course_id === courseId && a.co_id === co.id)
+    total_tasks_count += coAssignments.length
     const co_weight_pct = co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length)
     const domain_tag = co.domain_tag || getDefaultCoDomain(idx)
     let points_earned = 0
@@ -43,6 +52,7 @@ export default defineEventHandler((event): StudentCOAttainment => {
         points_earned += sub.raw_score
         points_possible += a.max_score
         graded_count++
+        graded_tasks_count++
       }
       return {
         id: a.id,
@@ -61,6 +71,16 @@ export default defineEventHandler((event): StudentCOAttainment => {
 
     const co_score_pct = computeWeightedCoScore(assignmentDetails)
     const attained = co_score_pct !== null && co_score_pct >= co.target_pct
+    const intv = enr
+      ? db.course_interventions.find((iv) => iv.enrollment_id === enr.id && iv.co_id === co.id) || null
+      : null
+    const intervention = intv
+      ? {
+          ...intv,
+          recorded_by_name: getUserFullName(intv.recorded_by_id),
+        }
+      : null
+    const effective_attained = attained || Boolean(intervention?.passed)
 
     return {
       co_id: co.id,
@@ -74,23 +94,39 @@ export default defineEventHandler((event): StudentCOAttainment => {
       co_score_pct,
       target_pct: co.target_pct,
       attained,
+      effective_attained,
+      intervention,
       graded_count,
       total_assignments: coAssignments.length,
       assignments: assignmentDetails,
     }
   })
 
-  const csu_grading = computeCsuGradingSummary(items)
+  const csu_grading = computeCsuGradingSummary(
+    items.map((i) => ({
+      co_score_pct: i.co_score_pct,
+      attained: i.attained,
+      co_weight_pct: i.co_weight_pct,
+      intervention_passed: i.intervention?.passed ?? false,
+    }))
+  )
 
   return {
     course_id: course.id,
     course_code: course.course_code,
     course_title: course.title,
+    enrollment_id: enr?.id ?? null,
     student_id: studentId,
     student_name: getUserFullName(studentId),
     overall_attainment_pct: csu_grading.weighted_average_pct,
-    attained_count: items.filter((i) => i.attained).length,
+    attained_count: items.filter((i) => i.effective_attained).length,
     total_outcomes: items.length,
+    graded_tasks_count,
+    total_tasks_count,
+    final_grade: enr?.final_grade ?? null,
+    final_grade_status: enr?.final_grade_status ?? null,
+    grade_remarks: enr?.grade_remarks ?? null,
+    graded_at: enr?.graded_at ?? null,
     csu_grading,
     outcomes: items,
   }

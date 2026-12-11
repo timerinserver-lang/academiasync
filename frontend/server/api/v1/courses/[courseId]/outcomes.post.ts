@@ -3,14 +3,14 @@ import { getDb, nextId, isCourseInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['INSTRUCTOR'])
   const courseId = Number(getRouterParam(event, 'courseId'))
   const db = getDb()
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
-    throw forbidden('Only an assigned course instructor or an administrator can define Course Outcomes.')
+  if (!isCourseInstructor(courseId, user.id)) {
+    throw forbidden('Only an assigned course instructor can define Course Outcomes.')
   }
 
   const body = await readBody(event)

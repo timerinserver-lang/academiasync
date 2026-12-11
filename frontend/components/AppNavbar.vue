@@ -3,12 +3,12 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useMessagesStore } from '~/stores/messages'
 import { useCoursesStore } from '~/stores/courses'
-import { useSubmissionsStore } from '~/stores/submissions'
+import { useNotificationsStore } from '~/stores/notifications'
 
 const auth = useAuthStore()
 const msgStore = useMessagesStore()
 const coursesStore = useCoursesStore()
-const subStore = useSubmissionsStore()
+const notifStore = useNotificationsStore()
 const { theme, toggle: toggleTheme } = useTheme()
 const route = useRoute()
 const router = useRouter()
@@ -17,25 +17,22 @@ const menuOpen = ref(false)
 const notifOpen = ref(false)
 
 onMounted(() => {
-  if (auth.isAuthenticated) {
+  if (auth.isAuthenticated && auth.isVerified) {
     msgStore.fetchMessages().catch(() => {})
     coursesStore.fetchEnrollments().catch(() => {})
-    subStore.fetchMine().catch(() => {})
+    notifStore.fetchNotifications().catch(() => {})
+  } else if (auth.isAuthenticated) {
+    notifStore.fetchNotifications().catch(() => {})
   }
   window.addEventListener('click', onWindowClick)
 })
 
-async function markAllMessagesRead() {
-  const unread = msgStore.messages.filter((m) => m.recipient_id === auth.user?.id && !m.is_read)
-  for (const m of unread) {
-    await msgStore.markRead(m.id).catch(() => {})
-  }
+async function markAllNotificationsRead() {
+  await notifStore.markAllRead()
 }
 
-async function onNotifClick(n: { id: string; messageId?: number }) {
-  if (n.messageId) {
-    await msgStore.markRead(n.messageId).catch(() => {})
-  }
+async function onNotifClick(n: { id: number }) {
+  await notifStore.markRead(n.id)
   closeMenu()
 }
 
@@ -50,70 +47,18 @@ function onWindowClick(e: MouseEvent) {
   }
 }
 
-const notifications = computed(() => {
-  const items: { id: string; messageId?: number; title: string; subtitle: string; to: string; badge: string; tone: string }[] = []
-
-  // Unread messages
-  msgStore.messages
-    .filter((m) => m.recipient_id === auth.user?.id && !m.is_read)
-    .slice(0, 4)
-    .forEach((m) => {
-      items.push({
-        id: `msg-${m.id}`,
-        messageId: m.id,
-        title: m.subject,
-        subtitle: `From ${m.sender_name} (${m.sender_role})`,
-        to: '/messages',
-        badge: 'Unread Message',
-        tone: 'badge-accent',
-      })
-    })
-
-  // Pending enrollment requests for Instructor / Admin
-  if (!auth.isStudent) {
-    coursesStore.enrollments
-      .filter((e) => e.enrollment_status === 'PENDING')
-      .slice(0, 3)
-      .forEach((e) => {
-        items.push({
-          id: `enr-${e.id}`,
-          title: `Enrollment request: ${e.student_name}`,
-          subtitle: `${e.course_code} · Awaiting review`,
-          to: `/courses/${e.course_id}?tab=roster`,
-          badge: 'Pending',
-          tone: 'badge-warning',
-        })
-      })
-  } else {
-    // Graded or returned rubrics for Student
-    subStore.mine
-      .filter((s) => s.submission_status === 'GRADED' || s.submission_status === 'RETURNED')
-      .slice(0, 3)
-      .forEach((s) => {
-        items.push({
-          id: `sub-${s.id}`,
-          title: `${s.assignment_title}`,
-          subtitle:
-            s.submission_status === 'GRADED'
-              ? `Graded ${s.raw_score}/${s.assignment_max_score} (${s.percentage_score}%)`
-              : 'Returned for revision',
-          to: `/assignments/${s.assignment_id}`,
-          badge: s.submission_status === 'GRADED' ? 'Graded' : 'Returned',
-          tone: s.submission_status === 'GRADED' ? 'badge-success' : 'badge-warning',
-        })
-      })
+function notifTone(type: string): string {
+  if (type.includes('GRADED') || type.includes('APPROVED') || type === 'VERIFICATION_RESULT') {
+    return 'badge-success'
   }
+  if (type.includes('RETURNED') || type.includes('REQUEST') || type.includes('VERIFICATION')) {
+    return 'badge-warning'
+  }
+  if (type === 'MESSAGE') return 'badge-accent'
+  return 'badge-brand'
+}
 
-  return items
-})
-
-const notifCount = computed(() => {
-  const unreadMsgs = msgStore.unreadCount
-  const pendingEnr = !auth.isStudent
-    ? coursesStore.enrollments.filter((e) => e.enrollment_status === 'PENDING').length
-    : 0
-  return unreadMsgs + pendingEnr
-})
+const notifCount = computed(() => notifStore.unreadCount)
 
 async function handleSignOut() {
   menuOpen.value = false
@@ -164,26 +109,36 @@ function closeMenu() {
       </div>
 
       <nav id="primary-nav" aria-label="Main navigation" class="nav-links" :class="{ 'is-open': menuOpen }">
-        <NuxtLink to="/dashboard" class="nav-link" :class="{ active: route.path === '/dashboard' }" @click="closeMenu">
-          Dashboard
-        </NuxtLink>
-        <NuxtLink to="/courses" class="nav-link" :class="{ active: route.path.startsWith('/courses') }" @click="closeMenu">
-          Courses
-        </NuxtLink>
-        <NuxtLink to="/messages" class="nav-link" :class="{ active: route.path.startsWith('/messages') }" @click="closeMenu">
-          Messages
-          <span v-if="msgStore.unreadCount > 0" class="unread-pill" :aria-label="`${msgStore.unreadCount} unread messages`">
-            {{ msgStore.unreadCount }}
-          </span>
-        </NuxtLink>
+        <template v-if="auth.isVerified">
+          <NuxtLink to="/dashboard" class="nav-link" :class="{ active: route.path === '/dashboard' }" @click="closeMenu">
+            Dashboard
+          </NuxtLink>
+          <NuxtLink to="/courses" class="nav-link" :class="{ active: route.path.startsWith('/courses') }" @click="closeMenu">
+            Courses
+          </NuxtLink>
+          <NuxtLink to="/messages" class="nav-link" :class="{ active: route.path.startsWith('/messages') }" @click="closeMenu">
+            Messages
+            <span v-if="msgStore.unreadCount > 0" class="unread-pill" :aria-label="`${msgStore.unreadCount} unread messages`">
+              {{ msgStore.unreadCount }}
+            </span>
+          </NuxtLink>
+          <NuxtLink
+            v-if="auth.isAdmin"
+            to="/admin/users"
+            class="nav-link"
+            :class="{ active: route.path.startsWith('/admin') }"
+            @click="closeMenu"
+          >
+            Users
+          </NuxtLink>
+        </template>
         <NuxtLink
-          v-if="auth.isAdmin"
-          to="/admin/users"
-          class="nav-link"
-          :class="{ active: route.path.startsWith('/admin') }"
+          v-else
+          to="/pending-verification"
+          class="nav-link active"
           @click="closeMenu"
         >
-          Users
+          Verification Status
         </NuxtLink>
 
         <div class="nav-divider" aria-hidden="true" />
@@ -225,32 +180,34 @@ function closeMenu() {
               <strong>Notifications</strong>
               <div class="flex items-center gap-2">
                 <button
-                  v-if="msgStore.unreadCount > 0"
+                  v-if="notifStore.unreadCount > 0"
                   type="button"
                   class="text-xs fw-600 notif-mark-btn"
-                  @click.stop="markAllMessagesRead"
+                  @click.stop="markAllNotificationsRead"
                 >
-                  Mark read
+                  Mark all read
                 </button>
-                <NuxtLink to="/messages" class="text-xs fw-600" @click="closeMenu">Inbox →</NuxtLink>
+                <NuxtLink v-if="auth.isVerified" to="/messages" class="text-xs fw-600" @click="closeMenu">Inbox →</NuxtLink>
               </div>
             </div>
-            <div v-if="!notifications.length" class="notif-empty text-sm text-muted">
+            <div v-if="!notifStore.items.length" class="notif-empty text-sm text-muted">
               You're all caught up! No new alerts.
             </div>
             <div v-else class="notif-list">
               <NuxtLink
-                v-for="n in notifications"
+                v-for="n in notifStore.items.slice(0, 12)"
                 :key="n.id"
-                :to="n.to"
+                :to="n.link || '/dashboard'"
                 class="notif-item"
+                :class="{ 'is-unread': !n.is_read }"
                 @click="onNotifClick(n)"
               >
                 <div class="flex items-center justify-between gap-2">
-                  <span class="badge" :class="n.tone">{{ n.badge }}</span>
+                  <span class="badge" :class="notifTone(n.type)">{{ n.type.replace(/_/g, ' ') }}</span>
+                  <span class="text-xs text-muted">{{ formatDateTime(n.created_at) }}</span>
                 </div>
                 <div class="notif-title">{{ n.title }}</div>
-                <div class="text-xs text-muted">{{ n.subtitle }}</div>
+                <div v-if="n.subtitle" class="text-xs text-muted">{{ n.subtitle }}</div>
               </NuxtLink>
             </div>
           </div>

@@ -1,10 +1,16 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId, getUserFullName, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  nextId,
+  getUserFullName,
+  isCourseInstructor,
+  createNotification,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 import type { RubricScoreInput } from '~/types'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['INSTRUCTOR'])
   const id = Number(getRouterParam(event, 'id'))
   const db = getDb()
 
@@ -15,8 +21,8 @@ export default defineEventHandler(async (event) => {
   if (!assignment) throw notFound('Associated assignment not found.')
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
-  if (user.role === 'INSTRUCTOR' && (!course || !isCourseInstructor(course.id, user.id))) {
-    throw forbidden('Only an assigned course instructor or an administrator can grade submissions.')
+  if (!course || !isCourseInstructor(course.id, user.id)) {
+    throw forbidden('Only an assigned course instructor can grade submissions.')
   }
 
   const body = await readBody(event)
@@ -43,6 +49,13 @@ export default defineEventHandler(async (event) => {
       score_snapshot: submission.raw_score,
       remarks: feedback,
       recorded_at: now,
+    })
+
+    createNotification(submission.student_id, {
+      type: 'SUBMISSION_RETURNED',
+      title: `Returned for revision: ${assignment.title}`,
+      subtitle: feedback,
+      link: `/assignments/${assignment.id}`,
     })
 
     return {
@@ -122,6 +135,13 @@ export default defineEventHandler(async (event) => {
     score_snapshot: raw_score,
     remarks: feedback || `Graded ${raw_score}/${assignment.max_score} (${percentage_score}%).`,
     recorded_at: now,
+  })
+
+  createNotification(submission.student_id, {
+    type: 'SUBMISSION_GRADED',
+    title: `Graded: ${assignment.title}`,
+    subtitle: `${raw_score}/${assignment.max_score} (${percentage_score}%) · ${performance_status}`,
+    link: `/assignments/${assignment.id}`,
   })
 
   return {

@@ -8,11 +8,14 @@ definePageMeta({ middleware: ['auth'] })
 const auth = useAuthStore()
 const coursesStore = useCoursesStore()
 const { request } = useApi()
+const toast = useToast()
 
 const showCreateModal = ref(false)
 const assignTarget = ref<Course | null>(null)
 const instructorsList = ref<User[]>([])
 const enrollingId = ref<number | null>(null)
+const joinCodeInput = ref('')
+const joiningCode = ref(false)
 const feedbackMsg = ref('')
 const feedbackErr = ref<string[]>([])
 
@@ -20,6 +23,7 @@ const newCourse = reactive({
   course_code: '',
   title: '',
   description: '',
+  academic_term: 'AY 2025-2026 · 2nd Semester',
   instructor_id: 0,
   co_instructor_ids: [] as number[],
 })
@@ -50,6 +54,27 @@ async function handleEnroll(courseId: number) {
   }
 }
 
+async function handleJoinByCode() {
+  feedbackMsg.value = ''
+  feedbackErr.value = []
+  const code = joinCodeInput.value.trim().toUpperCase()
+  if (code.length < 4) {
+    feedbackErr.value = ['Please enter a valid Course Join Code (provided by your instructor).']
+    return
+  }
+  joiningCode.value = true
+  try {
+    const enr = await coursesStore.joinByCode(code)
+    joinCodeInput.value = ''
+    toast.success(`Joined ${enr.course_code || 'course'}! Course modules and assignments are now unlocked.`)
+    feedbackMsg.value = `Successfully enrolled in ${enr.course_code} — ${enr.course_title}.`
+  } catch (err) {
+    feedbackErr.value = extractApiError(err)
+  } finally {
+    joiningCode.value = false
+  }
+}
+
 async function handleCreateCourse() {
   createErrors.value = []
   if (newCourse.course_code.trim().length < 3 || newCourse.title.trim().length < 3) {
@@ -65,6 +90,7 @@ async function handleCreateCourse() {
       course_code: newCourse.course_code,
       title: newCourse.title,
       description: newCourse.description || undefined,
+      academic_term: newCourse.academic_term.trim() || undefined,
       ...(auth.isAdmin && newCourse.instructor_id ? { instructor_id: newCourse.instructor_id } : {}),
       ...(auth.isAdmin && selectedIds.length ? { instructor_ids: selectedIds } : {}),
     })
@@ -87,6 +113,7 @@ const statusOptions = [
   { value: 'PENDING', label: 'Pending Approval' },
   { value: 'UNENROLLED', label: 'Unenrolled' },
   { value: 'DROPPED', label: 'Dropped' },
+  { value: 'WITHDRAWN', label: 'Withdrawn' },
   { value: 'REJECTED', label: 'Rejected' },
 ]
 </script>
@@ -100,7 +127,7 @@ const statusOptions = [
           <p class="mt-1">
             {{
               auth.isStudent
-                ? 'Explore courses, track your enrollment status, and request faculty-supervised enrollment.'
+                ? 'Explore courses, enter an instructor Join Code, or request faculty-supervised enrollment.'
                 : auth.isAdmin
                   ? 'Create courses, assign primary & co-instructors, and govern system-wide academic offerings.'
                   : 'Manage your assigned courses, modules, Course Outcomes (COs), rubrics, and student rosters.'
@@ -121,17 +148,47 @@ const statusOptions = [
     <AlertBanner v-if="feedbackMsg" type="success" :messages="feedbackMsg" />
     <AlertBanner v-if="feedbackErr.length" type="error" :messages="feedbackErr" />
 
-    <!-- Search & Status Filter Bar -->
-    <div class="card mb-6 filter-bar">
-      <div class="search-wrap">
-        <label for="course-search" class="form-label">Search courses</label>
+    <!-- Join with Course Code (Student) -->
+    <div v-if="auth.isStudent" class="card mb-4 join-bar">
+      <div>
+        <div class="fw-700 text-sm">Have a Course Join Code?</div>
+        <p class="text-xs text-muted">Enter the 6-character code from your instructor to enroll immediately.</p>
+      </div>
+      <form class="join-form" @submit.prevent="handleJoinByCode">
         <input
-          id="course-search"
-          v-model="coursesStore.search"
-          type="search"
-          class="form-input mt-1"
-          placeholder="Search by code (e.g. ITE-18), title, or instructor..."
+          v-model="joinCodeInput"
+          type="text"
+          class="form-input join-input"
+          placeholder="e.g. ITE18A"
+          maxlength="20"
         />
+        <button type="submit" class="btn btn-primary btn-sm" :disabled="joiningCode">
+          {{ joiningCode ? 'Joining...' : 'Join Course' }}
+        </button>
+      </form>
+    </div>
+
+    <!-- Search, Academic Term & Status Filter Bar -->
+    <div class="card mb-6 filter-bar">
+      <div class="filter-top">
+        <div class="search-wrap">
+          <label for="course-search" class="form-label">Search courses</label>
+          <input
+            id="course-search"
+            v-model="coursesStore.search"
+            type="search"
+            class="form-input mt-1"
+            placeholder="Search by code (e.g. ITE-18), title, or instructor..."
+          />
+        </div>
+
+        <div v-if="coursesStore.availableTerms.length" class="term-wrap">
+          <label for="term-filter" class="form-label">Academic Term</label>
+          <select id="term-filter" v-model="coursesStore.termFilter" class="form-select mt-1">
+            <option value="ALL">All Terms</option>
+            <option v-for="t in coursesStore.availableTerms" :key="t" :value="t">{{ t }}</option>
+          </select>
+        </div>
       </div>
 
       <div v-if="auth.isStudent" class="status-pills">
@@ -157,7 +214,7 @@ const statusOptions = [
     <EmptyState
       v-else-if="!coursesStore.filtered.length"
       title="No matching courses"
-      description="Try adjusting your search keywords or status filter."
+      description="Try adjusting your search keywords, academic term, or status filter."
     />
 
     <div v-else>
@@ -188,18 +245,26 @@ const statusOptions = [
     <AppModal
       :open="showCreateModal"
       title="Create New Course"
-      subtitle="Courses are assigned to a primary instructor (faculty-in-charge)."
+      subtitle="Courses are assigned to a primary instructor (faculty-in-charge) with an auto-generated join code."
       @close="showCreateModal = false"
     >
       <AlertBanner v-if="createErrors.length" type="error" :messages="createErrors" />
       <form @submit.prevent="handleCreateCourse">
-        <FormField
-          v-model="newCourse.course_code"
-          name="course_code"
-          label="Course Code & Section"
-          placeholder="e.g. IT-310 - BSIT 3A or IT 108"
-          required
-        />
+        <div class="form-grid-2">
+          <FormField
+            v-model="newCourse.course_code"
+            name="course_code"
+            label="Course Code & Section"
+            placeholder="e.g. IT-310 - BSIT 3A"
+            required
+          />
+          <FormField
+            v-model="newCourse.academic_term"
+            name="academic_term"
+            label="Academic Term"
+            placeholder="AY 2025-2026 · 2nd Semester"
+          />
+        </div>
         <FormField
           v-model="newCourse.title"
           name="title"
@@ -254,13 +319,44 @@ const statusOptions = [
 </template>
 
 <style scoped>
+.join-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  background: linear-gradient(90deg, var(--brand-50), var(--accent-50));
+  border: 1px solid var(--brand-100);
+}
+@media (min-width: 768px) {
+  .join-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+.join-form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.join-input {
+  width: 170px;
+  text-transform: uppercase;
+  font-weight: 700;
+}
 .filter-bar {
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
-.search-wrap {
-  max-width: 520px;
+.filter-top {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+@media (min-width: 768px) {
+  .filter-top {
+    grid-template-columns: 1.5fr 1fr;
+  }
 }
 .pill-btn {
   min-height: 36px;

@@ -33,8 +33,14 @@ export class EnrollmentsController {
     return this.service.requestEnrollment(dto, actor);
   }
 
+  @Post('join-code')
+  @Roles('STUDENT')
+  joinByCode(@Body() dto: any, @CurrentUser() actor: any) {
+    return this.service.joinByCode(dto, actor);
+  }
+
   @Patch(':id/approve')
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   approve(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: any,
@@ -43,8 +49,18 @@ export class EnrollmentsController {
     return this.service.updateStatus(id, dto, actor);
   }
 
+  @Patch(':id/withdraw')
+  @Roles('STUDENT')
+  withdraw(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.withdraw(id, dto, actor);
+  }
+
   @Patch(':id/final-grade')
-  @Roles('ADMIN', 'INSTRUCTOR')
+  @Roles('INSTRUCTOR')
   recordFinalGrade(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: any,

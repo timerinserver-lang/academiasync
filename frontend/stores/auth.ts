@@ -26,6 +26,16 @@ export const useAuthStore = defineStore('auth', () => {
   const isStudent = computed(() => role.value === 'STUDENT')
   const isInstructor = computed(() => role.value === 'INSTRUCTOR')
   const isAdmin = computed(() => role.value === 'ADMIN')
+  const verificationStatus = computed(() => user.value?.verification_status || 'VERIFIED')
+  const isVerified = computed(
+    () => !isStudent.value || verificationStatus.value === 'VERIFIED'
+  )
+  const isPendingVerification = computed(
+    () => isStudent.value && verificationStatus.value === 'PENDING_VERIFICATION'
+  )
+  const isVerificationRejected = computed(
+    () => isStudent.value && verificationStatus.value === 'REJECTED'
+  )
   const fullName = computed(() => {
     if (!user.value?.profile) return user.value?.email || ''
     return `${user.value.profile.first_name} ${user.value.profile.last_name}`.trim()
@@ -74,9 +84,11 @@ export const useAuthStore = defineStore('auth', () => {
     last_name: string
     email: string
     password: string
-    institutional_id?: string
+    institutional_id: string
     department?: string
     program_or_title?: string
+    verification_proof_url?: string
+    verification_proof_name?: string
   }) {
     const config = useRuntimeConfig()
     loading.value = true
@@ -90,6 +102,37 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       loading.value = false
     }
+  }
+
+  async function uploadVerificationProof(file: File): Promise<{
+    file_name: string
+    file_url: string
+    file_type: string
+    size: number
+  }> {
+    const config = useRuntimeConfig()
+    const formData = new FormData()
+    formData.append('file', file)
+    return await $fetch(`${config.public.apiBase}/auth/verification-proof`, {
+      method: 'POST',
+      body: formData,
+    })
+  }
+
+  async function resubmitVerificationProof(payload: {
+    institutional_id?: string
+    verification_proof_url?: string
+    verification_proof_name?: string
+  }) {
+    const config = useRuntimeConfig()
+    if (!token.value) throw new Error('Not authenticated')
+    const updated = await $fetch<User>(`${config.public.apiBase}/auth/verification-proof`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token.value}` },
+      body: payload,
+    })
+    updateUser(updated)
+    return updated
   }
 
   async function tryRefresh(): Promise<boolean> {
@@ -142,9 +185,15 @@ export const useAuthStore = defineStore('auth', () => {
     isStudent,
     isInstructor,
     isAdmin,
+    verificationStatus,
+    isVerified,
+    isPendingVerification,
+    isVerificationRejected,
     fullName,
     login,
     register,
+    uploadVerificationProof,
+    resubmitVerificationProof,
     tryRefresh,
     logout,
     fetchMe,

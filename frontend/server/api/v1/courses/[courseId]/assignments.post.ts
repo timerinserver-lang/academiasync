@@ -1,17 +1,22 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  nextId,
+  isCourseInstructor,
+  createNotificationsForMany,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
 import type { AssignmentCategory } from '~/types'
 
 export default defineEventHandler(async (event) => {
-  const user = requireAuth(event, ['ADMIN', 'INSTRUCTOR'])
+  const user = requireAuth(event, ['INSTRUCTOR'])
   const courseId = Number(getRouterParam(event, 'courseId'))
   const db = getDb()
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
-    throw forbidden('Only an assigned course instructor or an administrator can create assignments.')
+  if (!isCourseInstructor(courseId, user.id)) {
+    throw forbidden('Only an assigned course instructor can create assignments.')
   }
 
   const body = await readBody(event)
@@ -31,6 +36,9 @@ export default defineEventHandler(async (event) => {
   if (title.length < 3 || title.length > 200) errors.push('Title must be 3 to 200 characters.')
   const co = db.course_outcomes.find((c) => c.id === co_id && c.course_id === courseId)
   if (!co) errors.push('A valid Course Outcome (co_id) belonging to this course is required.')
+  if (module_id && !db.course_modules.some((m) => m.id === module_id && m.course_id === courseId)) {
+    errors.push('Selected module does not belong to this course.')
+  }
   if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
     errors.push('Category must be QUIZ, ACTIVITY, LABORATORY, PROJECT, EXAM, or PRESENTATION.')
   }
@@ -91,6 +99,16 @@ export default defineEventHandler(async (event) => {
     db.assignment_rubrics.push(rubric)
     savedRubrics.push(rubric)
   }
+
+  const studentIds = db.enrollments
+    .filter((e) => e.course_id === courseId && e.enrollment_status === 'APPROVED')
+    .map((e) => e.student_id)
+  createNotificationsForMany(studentIds, {
+    type: 'NEW_ASSIGNMENT',
+    title: `${course.course_code}: New ${category.toLowerCase()} — ${title}`,
+    subtitle: `Mapped to ${co?.co_code || 'CO'} · Due ${new Date(due_date).toLocaleDateString()}`,
+    link: `/assignments/${assignmentId}`,
+  })
 
   return {
     ...assignment,

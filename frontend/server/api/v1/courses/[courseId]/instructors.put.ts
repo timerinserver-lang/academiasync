@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
     : Array.isArray(body?.instructorIds)
       ? body.instructorIds
       : []
-  const instructorIds: number[] = [...new Set(rawIds.map(Number).filter((id: number) => id > 0))]
+  const instructorIds: number[] = [...new Set<number>(rawIds.map(Number).filter((id: number) => id > 0))]
   if (instructorIds.length === 0) {
     throw badRequest('At least one instructor_id must be selected for the course.')
   }

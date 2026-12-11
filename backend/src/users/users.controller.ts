@@ -37,6 +37,26 @@ export class UsersController {
     return this.service.create(dto);
   }
 
+  @Patch(':userId')
+  @Roles('ADMIN')
+  updateUser(
+    @Param('userId', ParseIntPipe) userId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.updateUser(userId, dto, actor);
+  }
+
+  @Patch(':userId/verify')
+  @Roles('ADMIN')
+  verifyStudent(
+    @Param('userId', ParseIntPipe) userId: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.verifyStudent(userId, dto, actor);
+  }
+
   @Put(':userId/courses')
   @Roles('ADMIN')
   syncCourses(

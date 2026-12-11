@@ -38,6 +38,12 @@ const map: Record<string, { cls: string; text: string }> = {
   ADMIN: { cls: 'badge-purple', text: 'Admin' },
   INSTRUCTOR: { cls: 'badge-brand', text: 'Instructor' },
   STUDENT: { cls: 'badge-accent', text: 'Student' },
+
+  VERIFIED: { cls: 'badge-success', text: 'Verified' },
+  PENDING_VERIFICATION: { cls: 'badge-warning', text: 'Pending Verification' },
+  INTERVENTION_PASSED: { cls: 'badge-success', text: 'Intervention Passed' },
+  DRAFT: { cls: 'badge-slate', text: 'Draft' },
+  PUBLISHED: { cls: 'badge-success', text: 'Published' },
 }
 
 const meta = computed(() => {
