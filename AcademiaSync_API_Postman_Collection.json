@@ -1,0 +1,2568 @@
+{
+  "info": {
+    "_postman_id": "f59c41a0-8e34-4a20-9a1e-academiasync-v1",
+    "name": "AcademiaSync REST API (v1)",
+    "description": "Complete Postman v2.1 collection for manual API testing of AcademiaSync (64 endpoints). Switch {{baseUrl}} between https://academiasync-nine.vercel.app/api/v1 and http://localhost:3000/api/v1.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://academiasync-nine.vercel.app/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "localBaseUrl",
+      "value": "http://localhost:3000/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refresh_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "courseId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "sectionId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "assignmentId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "submissionId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "enrollmentId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "3",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Manual QA Flows (Quick Tests)",
+      "description": "Pre-configured role login requests (auto-saving {{access_token}}) and cross-instructor section isolation test.",
+      "item": [
+        {
+          "name": "1. Login as Instructor (Ramon Dela Cruz — Section A)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.access_token) pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  if (json.refresh_token) pm.collectionVariables.set(\"refresh_token\", json.refresh_token);",
+                  "  pm.test(\"Login returned access_token\", function () {",
+                  "    pm.expect(json.access_token).to.be.a(\"string\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"instructor@example.com\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2. Verify Cross-Section Isolation (Expects 403 Forbidden)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cross-instructor section access is blocked (403)\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/1?section_id=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "2"
+                }
+              ]
+            },
+            "description": "Run step 1 first so {{access_token}} belongs to Ramon (Section A), then execute to verify Maria Section B is isolated with 403."
+          }
+        },
+        {
+          "name": "3. Login as Instructor (Maria Lopez — Section B)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.access_token) pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  if (json.refresh_token) pm.collectionVariables.set(\"refresh_token\", json.refresh_token);",
+                  "  pm.test(\"Login returned access_token\", function () {",
+                  "    pm.expect(json.access_token).to.be.a(\"string\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"maria@example.com\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4. Login as Student (Jane Doe)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.access_token) pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  if (json.refresh_token) pm.collectionVariables.set(\"refresh_token\", json.refresh_token);",
+                  "  pm.test(\"Login returned access_token\", function () {",
+                  "    pm.expect(json.access_token).to.be.a(\"string\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"student@example.com\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5. Login as Admin (Ana Reyes)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.access_token) pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  if (json.refresh_token) pm.collectionVariables.set(\"refresh_token\", json.refresh_token);",
+                  "  pm.test(\"Login returned access_token\", function () {",
+                  "    pm.expect(json.access_token).to.be.a(\"string\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "description": "Registration policy, student verification proof upload, JWT login, refresh, and current session",
+      "item": [
+        {
+          "name": "Get student self-registration policy",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/registration-policy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "registration-policy"
+              ]
+            },
+            "description": "Public endpoint returning allowed student email domains (if configured) and Student ID requirement.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload Student ID / COR verification proof (pre-registration)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/verification-proof",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "verification-proof"
+              ]
+            },
+            "description": "Public multipart upload (max 10 MB; PDF, PNG, JPG, JPEG, WEBP) returning file metadata for `/auth/register`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select a PDF, DOCX, PNG, JPG, or ZIP file to upload"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Resubmit student verification proof",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/verification-proof",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "verification-proof"
+              ]
+            },
+            "description": "Allows an unverified or rejected STUDENT account to update their Student ID or proof document.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"institutional_id\": \"2026-01999\",\n  \"verification_proof_url\": \"/api/v1/submissions/files/id-front.png\",\n  \"verification_proof_name\": \"id-front.png\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register a new student account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Public self-registration (STUDENT role only). Creates an account in `PENDING_VERIFICATION` status until Admin verification.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Juan\",\n  \"last_name\": \"Dela Cruz\",\n  \"email\": \"juan.delacruz@carsu.edu.ph\",\n  \"password\": \"Password123!\",\n  \"institutional_id\": \"2026-01999\",\n  \"department\": \"CCIS\",\n  \"program_or_title\": \"BSIT\",\n  \"contact_number\": \"+63 912 345 6789\",\n  \"verification_proof_url\": \"/api/v1/submissions/files/cor-sample.pdf\",\n  \"verification_proof_name\": \"cor-sample.pdf\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Authenticate and obtain JWT access & refresh tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates an active user across ADMIN, INSTRUCTOR, or STUDENT roles and returns `access_token`, `refresh_token`, and `user`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"instructor@example.com\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.access_token) pm.collectionVariables.set(\"access_token\", json.access_token);",
+                  "  if (json.refresh_token) pm.collectionVariables.set(\"refresh_token\", json.refresh_token);",
+                  "  pm.test(\"Login returned access_token\", function () {",
+                  "    pm.expect(json.access_token).to.be.a(\"string\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh JWT access token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "Exchanges a valid refresh_token for a new access_token and rotated refresh_token.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sign out current session",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Revokes the current user refresh token."
+          },
+          "response": []
+        },
+        {
+          "name": "Get authenticated user profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Returns the currently authenticated user profile (including unverified students)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Users & Profiles",
+      "description": "Admin user management, student identity verification queue, and user profiles",
+      "item": [
+        {
+          "name": "List users (Admin or directory)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                },
+                {
+                  "key": "verification_status",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                },
+                {
+                  "key": "search",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Supports optional filters `role`, `verification_status`, and `search`. Admins see full verification details and instructor course links."
+          },
+          "response": []
+        },
+        {
+          "name": "Provision user account (Admin only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "description": "Creates a VERIFIED Admin, Instructor, or Student account. Optionally assigns courses/sections when role is INSTRUCTOR.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Elena\",\n  \"last_name\": \"Ramos\",\n  \"email\": \"elena.ramos@carsu.edu.ph\",\n  \"password\": \"Password123!\",\n  \"role\": \"INSTRUCTOR\",\n  \"institutional_id\": \"FAC-2026-09\",\n  \"department\": \"CCIS\",\n  \"program_or_title\": \"Instructor I\",\n  \"contact_number\": \"+63 917 000 1122\",\n  \"course_ids\": [\n    1\n  ],\n  \"primary_course_ids\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update user status, role, or profile (Admin only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                ":userId"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "3",
+                  "description": "Target user ID"
+                }
+              ]
+            },
+            "description": "Update user status, role, or profile (Admin only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_active\": true,\n  \"role\": \"INSTRUCTOR\",\n  \"first_name\": \"Elena\",\n  \"last_name\": \"Ramos\",\n  \"department\": \"CCIS\",\n  \"program_or_title\": \"Assistant Professor I\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Approve or reject student verification (Admin only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                ":userId",
+                "verify"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "7",
+                  "description": "Student user ID"
+                }
+              ]
+            },
+            "description": "Moves a `PENDING_VERIFICATION` student account to `VERIFIED` or `REJECTED` and triggers a student notification.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"VERIFIED\",\n  \"notes\": \"COR and CSU ID verified cleanly.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync instructor assigned courses (Admin only)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                ":userId",
+                "courses"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "2",
+                  "description": "Instructor user ID"
+                }
+              ]
+            },
+            "description": "Sync instructor assigned courses (Admin only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_ids\": [\n    1,\n    2\n  ],\n  \"primary_course_ids\": [\n    1\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get user profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/:userId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                ":userId"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "3",
+                  "description": "User ID"
+                }
+              ]
+            },
+            "description": "Get user profile"
+          },
+          "response": []
+        },
+        {
+          "name": "Update own profile or Admin profile override",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/:userId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                ":userId"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "3",
+                  "description": "User ID"
+                }
+              ]
+            },
+            "description": "Update own profile or Admin profile override",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Jane\",\n  \"last_name\": \"Doe\",\n  \"department\": \"CCIS\",\n  \"program_or_title\": \"BSIT\",\n  \"contact_number\": \"+63 917 123 4567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Courses & Sections",
+      "description": "Course catalog, 1-Section-to-1-Course Google Classroom isolation, and instructor-section assignments",
+      "item": [
+        {
+          "name": "List courses (role & section filtered)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses"
+              ]
+            },
+            "description": "Instructors see courses/sections they handle (1 Section -> 1 Course); Students see catalog + their enrollment status; Admins see all courses."
+          },
+          "response": []
+        },
+        {
+          "name": "Create a course with initial instructor section(s) (Admin only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses"
+              ]
+            },
+            "description": "Create a course with initial instructor section(s) (Admin only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_code\": \"IT-110\",\n  \"title\": \"Information Assurance and Security\",\n  \"description\": \"Fundamentals of cybersecurity, RBAC, and risk management.\",\n  \"academic_term\": \"AY 2025-2026 · 2nd Semester\",\n  \"instructor_id\": 2,\n  \"instructor_ids\": [\n    2,\n    6\n  ],\n  \"section_name\": \"Section A\",\n  \"outcomes\": [\n    {\n      \"co_code\": \"CO1\",\n      \"description\": \"Evaluate web security threats and RBAC controls.\",\n      \"target_pct\": 60\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get course workspace details (section-isolated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "1",
+                  "description": "Section ID to inspect (must be owned by caller if INSTRUCTOR)",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Returns modules, announcements, outcomes, assignments, and roster scoped strictly to the active section (`?section_id=`). Returns `403` if an instructor tries to open another instructor’s section."
+          },
+          "response": []
+        },
+        {
+          "name": "Update course metadata or regenerate join code",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Update course metadata or regenerate join code",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Application Development and Emerging Technologies\",\n  \"description\": \"Updated course syllabus summary.\",\n  \"academic_term\": \"AY 2025-2026 · 2nd Semester\",\n  \"regenerate_join_code\": false,\n  \"section_id\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add a section & instructor to a course (Admin only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/instructors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "instructors"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Creates a new course section (1 Section -> 1 Course) with its own unique `join_code` and assigned instructor.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instructor_id\": 6,\n  \"section_name\": \"Section C\",\n  \"is_primary\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Replace/sync all sections & instructors for a course (Admin only)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/instructors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "instructors"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Replace/sync all sections & instructors for a course (Admin only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sections\": [\n    {\n      \"id\": 1,\n      \"section_name\": \"Section A\",\n      \"instructor_id\": 2,\n      \"is_primary\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove a section/instructor from a course (Admin only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/instructors/:instructorId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "instructors",
+                ":instructorId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "instructorId",
+                  "value": "6",
+                  "description": "Instructor user ID"
+                }
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Removes an instructor section link (`section_id` optional query param if instructor handles multiple sections)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Modules & Announcements",
+      "description": "Section-scoped learning modules and announcements",
+      "item": [
+        {
+          "name": "List modules for a course/section",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/modules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "modules"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "1",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List modules for a course/section"
+          },
+          "response": []
+        },
+        {
+          "name": "Create module in owned section (Instructor only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/modules",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "modules"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Create module in owned section (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 1,\n  \"title\": \"Module 4: RESTful API & Swagger Documentation\",\n  \"summary\": \"OpenAPI 3.0 contracts and Postman verification.\",\n  \"sequence_order\": 4,\n  \"is_published\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update module in owned section (Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/modules/:moduleId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "modules",
+                ":moduleId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "moduleId",
+                  "value": "1",
+                  "description": "Module ID"
+                }
+              ]
+            },
+            "description": "Update module in owned section (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 1,\n  \"title\": \"Module 4: RESTful API & Swagger Documentation\",\n  \"summary\": \"OpenAPI 3.0 contracts and Postman verification.\",\n  \"sequence_order\": 4,\n  \"is_published\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete module in owned section (Instructor only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/modules/:moduleId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "modules",
+                ":moduleId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "moduleId",
+                  "value": "1",
+                  "description": "Module ID"
+                }
+              ]
+            },
+            "description": "Delete module in owned section (Instructor only)"
+          },
+          "response": []
+        },
+        {
+          "name": "List announcements for a course/section",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/announcements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "announcements"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "1",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List announcements for a course/section"
+          },
+          "response": []
+        },
+        {
+          "name": "Post section announcement (Instructor only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/announcements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "announcements"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Post section announcement (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 1,\n  \"title\": \"Swagger Manual Testing Guidelines\",\n  \"content\": \"Please test your endpoints using Swagger UI before the midterm demo.\",\n  \"is_pinned\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update announcement in owned section (Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/announcements/:annId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "announcements",
+                ":annId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "annId",
+                  "value": "1",
+                  "description": "Announcement ID"
+                }
+              ]
+            },
+            "description": "Update announcement in owned section (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 1,\n  \"title\": \"Swagger Manual Testing Guidelines\",\n  \"content\": \"Please test your endpoints using Swagger UI before the midterm demo.\",\n  \"is_pinned\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete announcement in owned section (Instructor only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/announcements/:annId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "announcements",
+                ":annId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "annId",
+                  "value": "1",
+                  "description": "Announcement ID"
+                }
+              ]
+            },
+            "description": "Delete announcement in owned section (Instructor only)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Course Outcomes & OBE",
+      "description": "Course Outcome (CO) definitions, CO attainment matrix, and CO interventions",
+      "item": [
+        {
+          "name": "List Course Outcomes (COs) for a course",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/outcomes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "outcomes"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "List Course Outcomes (COs) for a course"
+          },
+          "response": []
+        },
+        {
+          "name": "Create Course Outcome (Instructor only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/outcomes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "outcomes"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Create Course Outcome (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"co_code\": \"CO4\",\n  \"description\": \"Document and validate REST APIs using OpenAPI 3.0.\",\n  \"target_pct\": 60,\n  \"weight_pct\": 25,\n  \"po_mapping\": \"PO-c, PO-e\",\n  \"domain_tag\": \"C/P\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Course Outcome (Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/outcomes/:coId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "outcomes",
+                ":coId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "coId",
+                  "value": "1",
+                  "description": "Course Outcome ID"
+                }
+              ]
+            },
+            "description": "Update Course Outcome (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"co_code\": \"CO4\",\n  \"description\": \"Document and validate REST APIs using OpenAPI 3.0.\",\n  \"target_pct\": 60,\n  \"weight_pct\": 25,\n  \"po_mapping\": \"PO-c, PO-e\",\n  \"domain_tag\": \"C/P\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Course Outcome (Instructor only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/outcomes/:coId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "outcomes",
+                ":coId"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "coId",
+                  "value": "1",
+                  "description": "Course Outcome ID"
+                }
+              ]
+            },
+            "description": "Delete Course Outcome (Instructor only)"
+          },
+          "response": []
+        },
+        {
+          "name": "Get section-scoped OBE CO attainment matrix (Instructor / Admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/co-attainment-matrix",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "co-attainment-matrix"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "1",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Computes weighted CO attainment percentages, pass/fail thresholds (60%), and CSU 1.00–5.00 tentative grades for students in the requested section."
+          },
+          "response": []
+        },
+        {
+          "name": "Record CO remedial intervention (Instructor only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/interventions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "interventions"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Record CO remedial intervention (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enrollment_id\": 1,\n  \"co_id\": 1,\n  \"intervention_score_pct\": 78.5,\n  \"passed\": true,\n  \"remarks\": \"Completed remedial lab assessment.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get individual student CO attainment breakdown",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/students/:studentId/co-attainment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "students",
+                ":studentId",
+                "co-attainment"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                },
+                {
+                  "key": "studentId",
+                  "value": "3",
+                  "description": "Student user ID"
+                }
+              ]
+            },
+            "description": "Get individual student CO attainment breakdown"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Enrollments",
+      "description": "Course enrollment requests, section join codes, approvals, section reassignment, and final grades",
+      "item": [
+        {
+          "name": "List enrollments (role & section scoped)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments"
+              ],
+              "query": [
+                {
+                  "key": "course_id",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                },
+                {
+                  "key": "section_id",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List enrollments (role & section scoped)"
+          },
+          "response": []
+        },
+        {
+          "name": "Request course/section enrollment (Student) or assign directly (Admin/Instructor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments"
+              ]
+            },
+            "description": "Enforces 1 section per student per course. Students enter `PENDING`; Admin/Instructor enrollments become `APPROVED`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_id\": 1,\n  \"section_id\": 1,\n  \"student_id\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Join a specific course section immediately using its join code (Student only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments/join-code",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments",
+                "join-code"
+              ]
+            },
+            "description": "Join a specific course section immediately using its join code (Student only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"join_code\": \"ITE18A\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Approve, reject, or drop enrollment request (Section Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments/:id/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments",
+                ":id",
+                "approve"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Enrollment ID"
+                }
+              ]
+            },
+            "description": "Approve, reject, or drop enrollment request (Section Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enrollment_status\": \"APPROVED\",\n  \"status_reason\": \"Approved for Section A roster.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reassign student to another section within the course (Admin only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments/:id/section",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments",
+                ":id",
+                "section"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Enrollment ID"
+                }
+              ]
+            },
+            "description": "Reassign student to another section within the course (Admin only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Withdraw own active enrollment (Student only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments/:id/withdraw",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments",
+                ":id",
+                "withdraw"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Enrollment ID"
+                }
+              ]
+            },
+            "description": "Withdraw own active enrollment (Student only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status_reason\": \"Schedule adjustment.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record official CSU final grade 1.00–5.00 or INC (Section Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/enrollments/:id/final-grade",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "enrollments",
+                ":id",
+                "final-grade"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Enrollment ID"
+                }
+              ]
+            },
+            "description": "Record official CSU final grade 1.00–5.00 or INC (Section Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"GRADED\",\n  \"final_grade\": 1.5,\n  \"grade_remarks\": \"All Course Outcomes attained.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Assignments",
+      "description": "Section-scoped assignments, rubrics, and upcoming deadlines",
+      "item": [
+        {
+          "name": "List assignments for a course/section",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/assignments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "assignments"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ],
+              "query": [
+                {
+                  "key": "section_id",
+                  "value": "1",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List assignments for a course/section"
+          },
+          "response": []
+        },
+        {
+          "name": "Create assignment with optional rubrics in owned section (Instructor only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/courses/:courseId/assignments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courses",
+                ":courseId",
+                "assignments"
+              ],
+              "variable": [
+                {
+                  "key": "courseId",
+                  "value": "1",
+                  "description": "Course ID"
+                }
+              ]
+            },
+            "description": "Create assignment with optional rubrics in owned section (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 1,\n  \"title\": \"Lab 4: OpenAPI 3.0 & Postman Verification\",\n  \"description\": \"Export OpenAPI spec and verify RBAC endpoints.\",\n  \"co_id\": 1,\n  \"module_id\": 1,\n  \"category\": \"LABORATORY\",\n  \"domain_tag\": \"C/P\",\n  \"max_score\": 50,\n  \"passing_score\": 30,\n  \"weight_percentage\": 25,\n  \"due_date\": \"2026-12-20T15:00:00.000Z\",\n  \"rubrics\": [\n    {\n      \"criterion_title\": \"API Contract Completeness\",\n      \"criterion_desc\": \"All endpoints documented with examples.\",\n      \"max_points\": 30\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get upcoming assignments for the signed-in user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/upcoming",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                "upcoming"
+              ]
+            },
+            "description": "Get upcoming assignments for the signed-in user"
+          },
+          "response": []
+        },
+        {
+          "name": "Get assignment details & rubrics (section-isolated)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Assignment ID"
+                }
+              ]
+            },
+            "description": "Get assignment details & rubrics (section-isolated)"
+          },
+          "response": []
+        },
+        {
+          "name": "Update assignment in owned section (Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Assignment ID"
+                }
+              ]
+            },
+            "description": "Update assignment in owned section (Instructor only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"section_id\": 1,\n  \"title\": \"Lab 4: OpenAPI 3.0 & Postman Verification\",\n  \"description\": \"Export OpenAPI spec and verify RBAC endpoints.\",\n  \"co_id\": 1,\n  \"module_id\": 1,\n  \"category\": \"LABORATORY\",\n  \"domain_tag\": \"C/P\",\n  \"max_score\": 50,\n  \"passing_score\": 30,\n  \"weight_percentage\": 25,\n  \"due_date\": \"2026-12-20T15:00:00.000Z\",\n  \"rubrics\": [\n    {\n      \"criterion_title\": \"API Contract Completeness\",\n      \"criterion_desc\": \"All endpoints documented with examples.\",\n      \"max_points\": 30\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete assignment in owned section (Instructor only)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Assignment ID"
+                }
+              ]
+            },
+            "description": "Delete assignment in owned section (Instructor only)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Submissions & Grading",
+      "description": "Student file/URL coursework submissions, resubmissions, rubric grading, and version histories",
+      "item": [
+        {
+          "name": "List submissions for an assignment (Section Instructor or own Student submission)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/:id/submissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                ":id",
+                "submissions"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Assignment ID"
+                }
+              ]
+            },
+            "description": "List submissions for an assignment (Section Instructor or own Student submission)"
+          },
+          "response": []
+        },
+        {
+          "name": "Submit coursework (Student only; JSON or multipart/form-data)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/:id/submissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                ":id",
+                "submissions"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Assignment ID"
+                }
+              ]
+            },
+            "description": "Submit coursework (Student only; JSON or multipart/form-data)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content_url\": \"https://github.com/student/academiasync-lab4\",\n  \"remarks\": \"Submitted initial OpenAPI spec.\",\n  \"attachments\": [\n    {\n      \"file_name\": \"lab4-report.pdf\",\n      \"file_url\": \"/api/v1/submissions/files/lab4-report.pdf\",\n      \"file_type\": \"PDF\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Resubmit returned coursework (Student only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/assignments/:id/submissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "assignments",
+                ":id",
+                "submissions"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Assignment ID"
+                }
+              ]
+            },
+            "description": "Resubmit returned coursework (Student only)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content_url\": \"https://github.com/student/academiasync-lab4\",\n  \"remarks\": \"Submitted initial OpenAPI spec.\",\n  \"attachments\": [\n    {\n      \"file_name\": \"lab4-report.pdf\",\n      \"file_url\": \"/api/v1/submissions/files/lab4-report.pdf\",\n      \"file_type\": \"PDF\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List all submissions of the authenticated student",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/submissions/mine",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "submissions",
+                "mine"
+              ]
+            },
+            "description": "List all submissions of the authenticated student"
+          },
+          "response": []
+        },
+        {
+          "name": "Upload coursework attachment file (Student only)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/submissions/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "submissions",
+                "upload"
+              ]
+            },
+            "description": "Upload coursework attachment file (Student only)",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select a PDF, DOCX, PNG, JPG, or ZIP file to upload"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Download stored submission or verification proof file",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/submissions/files/:filename",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "submissions",
+                "files",
+                ":filename"
+              ],
+              "variable": [
+                {
+                  "key": "filename",
+                  "value": "sample-submission.pdf",
+                  "description": ""
+                }
+              ]
+            },
+            "description": "Download stored submission or verification proof file"
+          },
+          "response": []
+        },
+        {
+          "name": "Grade submission or return for revision (Section Instructor only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/submissions/:id/grade",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "submissions",
+                ":id",
+                "grade"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Submission ID"
+                }
+              ]
+            },
+            "description": "Evaluates using `rubric_scores` or direct `raw_score`, or sets `submission_status: \"RETURNED\"` with mandatory `feedback`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"submission_status\": \"GRADED\",\n  \"raw_score\": 46,\n  \"feedback\": \"Strong REST contract coverage and clean JWT testing.\",\n  \"rubric_scores\": [\n    {\n      \"rubric_id\": 1,\n      \"points_awarded\": 28,\n      \"comment\": \"Well documented.\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get immutable audit trail for a submission",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/submissions/:id/histories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "submissions",
+                ":id",
+                "histories"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Submission ID"
+                }
+              ]
+            },
+            "description": "Get immutable audit trail for a submission"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Messages & Notifications",
+      "description": "Role-gated messaging inbox and real-time in-app notifications",
+      "item": [
+        {
+          "name": "List inbox or sent messages",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messages"
+              ],
+              "query": [
+                {
+                  "key": "box",
+                  "value": "inbox",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List inbox or sent messages"
+          },
+          "response": []
+        },
+        {
+          "name": "Send message (Student->Instructor/Admin; Instructor/Admin->Any)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messages"
+              ]
+            },
+            "description": "Send message (Student->Instructor/Admin; Instructor/Admin->Any)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipient_id\": 2,\n  \"course_id\": 1,\n  \"subject\": \"Question about ITE-18 Swagger Demo\",\n  \"body\": \"Hello Sir, may I confirm our Swagger testing rubric?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark message as read",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/messages/:id/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "messages",
+                ":id",
+                "read"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Message ID"
+                }
+              ]
+            },
+            "description": "Mark message as read"
+          },
+          "response": []
+        },
+        {
+          "name": "List user notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "unread_only",
+                  "value": "false",
+                  "description": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "List user notifications"
+          },
+          "response": []
+        },
+        {
+          "name": "Mark all notifications as read",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/read-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "read-all"
+              ]
+            },
+            "description": "Mark all notifications as read"
+          },
+          "response": []
+        },
+        {
+          "name": "Mark single notification as read",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/notifications/:id/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                ":id",
+                "read"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Notification ID"
+                }
+              ]
+            },
+            "description": "Mark single notification as read"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
