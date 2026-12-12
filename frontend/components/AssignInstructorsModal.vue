@@ -17,14 +17,29 @@ const allInstructors = ref<User[]>([])
 const searchQuery = ref('')
 const selectedIds = ref<number[]>([])
 const primaryId = ref<number>(0)
+const sectionNames = ref<Record<number, string>>({})
+const sectionJoinCodes = ref<Record<number, string | null>>({})
 const loadingInstructors = ref(false)
 const busy = ref(false)
 const errors = ref<string[]>([])
+
+function nextAutoSectionName(used: Iterable<string>): string {
+  const taken = new Set(Array.from(used, (s) => s.trim().toLowerCase()).filter(Boolean))
+  for (let i = 0; i < 26; i++) {
+    const candidate = `Section ${String.fromCharCode(65 + i)}`
+    if (!taken.has(candidate.toLowerCase())) return candidate
+  }
+  let n = 27
+  while (taken.has(`section ${n}`)) n++
+  return `Section ${n}`
+}
 
 function syncFromCourse() {
   if (!props.course) {
     selectedIds.value = []
     primaryId.value = 0
+    sectionNames.value = {}
+    sectionJoinCodes.value = {}
     return
   }
   const fresh =
@@ -32,18 +47,27 @@ function syncFromCourse() {
       ? coursesStore.current
       : coursesStore.courses.find((c) => c.id === props.course?.id) || props.course
 
-  const currentLinks = fresh.instructors || []
+  const currentLinks = fresh.sections || fresh.instructors || []
+  const namesMap: Record<number, string> = {}
+  const codesMap: Record<number, string | null> = {}
   if (currentLinks.length > 0) {
     selectedIds.value = currentLinks.map((i) => i.instructor_id)
     const primary = currentLinks.find((i) => i.is_primary) || currentLinks[0]
     primaryId.value = primary?.instructor_id || fresh.instructor_id
+    currentLinks.forEach((i, idx) => {
+      namesMap[i.instructor_id] = i.section_name || `Section ${String.fromCharCode(65 + idx)}`
+      codesMap[i.instructor_id] = i.join_code ?? null
+    })
   } else if (fresh.instructor_id) {
     selectedIds.value = [fresh.instructor_id]
     primaryId.value = fresh.instructor_id
+    namesMap[fresh.instructor_id] = 'Section A'
   } else {
     selectedIds.value = []
     primaryId.value = 0
   }
+  sectionNames.value = namesMap
+  sectionJoinCodes.value = codesMap
 }
 
 watch(
@@ -98,7 +122,14 @@ function toggleInstructor(id: number) {
     }
   } else {
     errors.value = []
+    const used = selectedIds.value.map((sid) => sectionNames.value[sid] || '')
     selectedIds.value = [...selectedIds.value, id]
+    if (!sectionNames.value[id]?.trim()) {
+      sectionNames.value = {
+        ...sectionNames.value,
+        [id]: nextAutoSectionName(used),
+      }
+    }
     if (!primaryId.value) {
       primaryId.value = id
     }
@@ -107,7 +138,14 @@ function toggleInstructor(id: number) {
 
 function setPrimary(id: number) {
   if (!isSelected(id)) {
+    const used = selectedIds.value.map((sid) => sectionNames.value[sid] || '')
     selectedIds.value = [...selectedIds.value, id]
+    if (!sectionNames.value[id]?.trim()) {
+      sectionNames.value = {
+        ...sectionNames.value,
+        [id]: nextAutoSectionName(used),
+      }
+    }
   }
   primaryId.value = id
   errors.value = []
@@ -118,18 +156,41 @@ async function handleSave() {
     errors.value = ['Select at least one instructor to assign to this course.']
     return
   }
+  const seen = new Set<string>()
+  const assignments: { instructor_id: number; section_name: string; is_primary: boolean }[] = []
+  const resolvedPrimary = selectedIds.value.includes(primaryId.value)
+    ? primaryId.value
+    : selectedIds.value[0]
+
+  for (const id of selectedIds.value) {
+    const name = (sectionNames.value[id] || '').trim()
+    if (!name) {
+      errors.value = ['Each assigned instructor must have a Section Name (e.g. Section A).']
+      return
+    }
+    const key = name.toLowerCase()
+    if (seen.has(key)) {
+      errors.value = [`Duplicate section name "${name}". Each instructor handles a distinct section.`]
+      return
+    }
+    seen.add(key)
+    assignments.push({
+      instructor_id: id,
+      section_name: name,
+      is_primary: id === resolvedPrimary,
+    })
+  }
+
   errors.value = []
   busy.value = true
   try {
-    const resolvedPrimary = selectedIds.value.includes(primaryId.value)
-      ? primaryId.value
-      : selectedIds.value[0]
     await coursesStore.syncCourseInstructors(props.course.id, {
       instructor_ids: selectedIds.value,
       primary_instructor_id: resolvedPrimary,
+      assignments,
     })
     toast.success(
-      `Saved ${pluralize(selectedIds.value.length, 'instructor')} for ${props.course.course_code}.`
+      `Saved ${pluralize(selectedIds.value.length, 'section')} for ${props.course.course_code}.`
     )
     emit('saved')
     emit('close')
@@ -206,8 +267,26 @@ async function handleSave() {
         </label>
 
         <div class="ins-role-ctl">
+          <div v-if="isSelected(u.id)" class="flex items-center gap-2 flex-wrap">
+            <input
+              v-model="sectionNames[u.id]"
+              type="text"
+              class="form-input form-input-xs section-input"
+              :disabled="busy"
+              maxlength="40"
+              placeholder="Section A"
+              :aria-label="`Section name for ${u.profile.first_name} ${u.profile.last_name}`"
+            />
+            <span
+              v-if="sectionJoinCodes[u.id]"
+              class="badge badge-slate font-mono"
+              title="Section join code"
+            >
+              {{ sectionJoinCodes[u.id] }}
+            </span>
+          </div>
           <span v-if="isSelected(u.id) && primaryId === u.id" class="badge badge-brand">
-            Faculty-in-Charge (Primary)
+            Primary
           </span>
           <button
             v-else-if="isSelected(u.id)"
@@ -216,7 +295,7 @@ async function handleSave() {
             :disabled="busy"
             @click="setPrimary(u.id)"
           >
-            Set as Primary
+            Set Primary
           </button>
           <span v-else class="text-xs text-muted">Unassigned</span>
         </div>
@@ -283,6 +362,13 @@ async function handleSave() {
 .ins-role-ctl {
   display: flex;
   align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.section-input {
+  width: 112px;
+  padding: 0.25rem 0.45rem;
+  font-size: 0.78rem;
 }
 .mini-av {
   width: 38px;

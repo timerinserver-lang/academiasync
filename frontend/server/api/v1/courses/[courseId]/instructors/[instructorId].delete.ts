@@ -1,33 +1,48 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getCourseInstructors } from '~/server/utils/db'
-import { requireAuth, notFound, badRequest } from '~/server/utils/auth'
+import {
+  getDb,
+  getUserFullName,
+  getCourseInstructors,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
+import { requireAuth, notFound, badRequest, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
-  requireAuth(event, ['ADMIN'])
+  const user = requireAuth(event, ['ADMIN'])
   const courseId = Number(getRouterParam(event, 'courseId'))
   const instructorId = Number(getRouterParam(event, 'instructorId'))
-
   const db = getDb()
+
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
 
-  const courseLinks = db.course_instructors.filter((ci) => ci.course_id === courseId)
-  const idx = db.course_instructors.findIndex(
-    (ci) => ci.course_id === courseId && ci.instructor_id === instructorId
-  )
-  if (idx === -1) throw notFound('Instructor is not assigned to this course.')
-  if (courseLinks.length <= 1) {
-    throw badRequest('A course must have at least one assigned instructor. Assign another instructor first.')
+  const links = db.course_instructors.filter((ci) => ci.course_id === courseId)
+  const target = links.find((ci) => ci.instructor_id === instructorId)
+  if (!target) throw notFound('Instructor is not assigned to this course.')
+  if (links.length <= 1) throw badRequest('A course must have at least one assigned instructor.')
+
+  const activeCount = db.enrollments.filter(
+    (e) =>
+      e.course_id === courseId &&
+      ['APPROVED', 'PENDING'].includes(e.enrollment_status) &&
+      enrollmentMatchesInstructorSection(e, target.instructor_id, target.id)
+  ).length
+  if (activeCount > 0) {
+    throw conflict(
+      `Cannot remove ${getUserFullName(target.instructor_id)} (${target.section_name}) while ${activeCount} active/pending student(s) are assigned to this section. Reassign those students first.`
+    )
   }
 
-  const [removed] = db.course_instructors.splice(idx, 1)
-  if (removed.is_primary || course.instructor_id === instructorId) {
+  db.course_instructors = db.course_instructors.filter((ci) => ci.id !== target.id)
+  if (target.is_primary || course.instructor_id === instructorId) {
     const next = db.course_instructors.find((ci) => ci.course_id === courseId)
     if (next) {
       next.is_primary = true
       course.instructor_id = next.instructor_id
     }
   }
+  course.updated_at = new Date().toISOString()
 
-  return { instructors: getCourseInstructors(courseId) }
+  const sections = getCourseInstructors(courseId, user.role)
+  return { instructors: sections, sections }
 })

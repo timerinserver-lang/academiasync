@@ -4,6 +4,7 @@ import {
   nextId,
   getUserFullName,
   isCourseInstructor,
+  getCourseSectionForInstructor,
   createNotification,
 } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
@@ -11,15 +12,10 @@ import type { EnrollmentStatus } from '~/types'
 
 export default defineEventHandler(async (event) => {
   const user = requireAuth(event)
-  if (user.role === 'ADMIN') {
-    throw forbidden(
-      'Administrators operate in governance and read-only audit mode; assigned instructors manage course enrollments.'
-    )
-  }
-
   const body = await readBody(event)
   const course_id = Number(body?.course_id)
   const student_id = user.role === 'STUDENT' ? user.id : Number(body?.student_id)
+  const requestedSectionId = body?.section_id ? Number(body.section_id) : null
 
   if (!course_id) throw badRequest('course_id is required.')
   if (!student_id) throw badRequest('student_id is required.')
@@ -37,10 +33,27 @@ export default defineEventHandler(async (event) => {
   )
   if (!student) throw badRequest('Target user must be an active, verified STUDENT.')
 
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(course_id, user.id)) {
-    throw forbidden('Only an assigned faculty-in-charge can enroll students in this course.')
+  const courseSections = db.course_instructors.filter((ci) => ci.course_id === course_id)
+  let targetSection = null as (typeof courseSections)[number] | null
+
+  if (user.role === 'INSTRUCTOR') {
+    if (!isCourseInstructor(course_id, user.id)) {
+      throw forbidden('Only an assigned faculty-in-charge can enroll students in this course.')
+    }
+    targetSection = getCourseSectionForInstructor(course_id, user.id)
+    if (requestedSectionId && targetSection && requestedSectionId !== targetSection.id) {
+      throw forbidden('Instructors can only enroll students into their own assigned section.')
+    }
+  } else if (requestedSectionId) {
+    targetSection = courseSections.find((ci) => ci.id === requestedSectionId) || null
+    if (!targetSection) {
+      throw badRequest('Selected section does not belong to this course.')
+    }
+  } else {
+    targetSection = courseSections.find((ci) => ci.is_primary) || courseSections[0] || null
   }
 
+  const targetFacultyId = targetSection?.instructor_id ?? course.instructor_id
   const existing = db.enrollments.find((e) => e.student_id === student_id && e.course_id === course_id)
   const now = new Date().toISOString()
 
@@ -55,20 +68,21 @@ export default defineEventHandler(async (event) => {
     ) {
       existing.enrollment_status = user.role === 'STUDENT' ? 'PENDING' : 'APPROVED'
       existing.status_reason = null
-      existing.faculty_in_charge_id = course.instructor_id
+      existing.section_id = targetSection?.id ?? null
+      existing.faculty_in_charge_id = targetFacultyId
       existing.enrolled_at = now
 
       if (user.role === 'STUDENT') {
-        createNotification(course.instructor_id, {
+        createNotification(targetFacultyId, {
           type: 'ENROLLMENT_REQUEST',
           title: `Enrollment request: ${getUserFullName(student_id)}`,
-          subtitle: `${course.course_code} · Awaiting your approval`,
+          subtitle: `${course.course_code}${targetSection ? ` · ${targetSection.section_name}` : ''} · Awaiting your approval`,
           link: `/courses/${course_id}?tab=roster`,
         })
       } else {
         createNotification(student_id, {
           type: 'ENROLLMENT_APPROVED',
-          title: `Enrolled in ${course.course_code}`,
+          title: `Assigned to ${course.course_code}${targetSection ? ` (${targetSection.section_name})` : ''}`,
           subtitle: `${course.title} — You now have full access to course materials.`,
           link: `/courses/${course_id}`,
         })
@@ -76,15 +90,21 @@ export default defineEventHandler(async (event) => {
 
       return {
         ...existing,
+        section_name: targetSection?.section_name ?? null,
+        faculty_name: getUserFullName(targetFacultyId),
         student_name: getUserFullName(existing.student_id),
         course_code: course.course_code,
         course_title: course.title,
       }
     }
+    const existingSec = existing.section_id
+      ? courseSections.find((s) => s.id === existing.section_id)
+      : null
+    const secLabel = existingSec ? ` (${existingSec.section_name})` : ''
     throw conflict(
       existing.enrollment_status === 'PENDING'
-        ? 'An enrollment request is already pending approval.'
-        : 'Student is already enrolled in this course.'
+        ? `An enrollment request${secLabel} is already pending approval.`
+        : `Student is already enrolled in ${course.course_code}${secLabel}. A student can only belong to one section per course.`
     )
   }
 
@@ -93,7 +113,8 @@ export default defineEventHandler(async (event) => {
     id: nextId('enrollments'),
     student_id,
     course_id,
-    faculty_in_charge_id: course.instructor_id,
+    section_id: targetSection?.id ?? null,
+    faculty_in_charge_id: targetFacultyId,
     enrollment_status: status,
     status_reason: null,
     enrolled_at: now,
@@ -101,16 +122,16 @@ export default defineEventHandler(async (event) => {
   db.enrollments.push(enrollment)
 
   if (user.role === 'STUDENT') {
-    createNotification(course.instructor_id, {
+    createNotification(targetFacultyId, {
       type: 'ENROLLMENT_REQUEST',
       title: `Enrollment request: ${getUserFullName(student_id)}`,
-      subtitle: `${course.course_code} · Awaiting your approval`,
+      subtitle: `${course.course_code}${targetSection ? ` · ${targetSection.section_name}` : ''} · Awaiting your approval`,
       link: `/courses/${course_id}?tab=roster`,
     })
   } else {
     createNotification(student_id, {
       type: 'ENROLLMENT_APPROVED',
-      title: `Enrolled in ${course.course_code}`,
+      title: `Assigned to ${course.course_code}${targetSection ? ` (${targetSection.section_name})` : ''}`,
       subtitle: `${course.title} — You now have full access to course materials.`,
       link: `/courses/${course_id}`,
     })
@@ -118,6 +139,8 @@ export default defineEventHandler(async (event) => {
 
   return {
     ...enrollment,
+    section_name: targetSection?.section_name ?? null,
+    faculty_name: getUserFullName(targetFacultyId),
     student_name: getUserFullName(student_id),
     course_code: course.course_code,
     course_title: course.title,

@@ -1,5 +1,10 @@
 import { defineEventHandler } from 'h3'
-import { getDb, getUserFullName, getCourseInstructors } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  getCourseInstructors,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
 import { requireAuth } from '~/server/utils/auth'
 import {
   computeCsuGradingSummary,
@@ -63,28 +68,68 @@ export default defineEventHandler((event) => {
         csu.weighted_average_pct !== null ? Math.round(csu.weighted_average_pct) : null
     }
 
+    const sections = getCourseInstructors(c.id, user.role)
+    const myInstructorSection =
+      user.role === 'INSTRUCTOR'
+        ? sections.find((s) => s.instructor_id === user.id) || null
+        : null
+    const myStudentSection =
+      user.role === 'STUDENT' && myEnrollment
+        ? sections.find(
+            (s) =>
+              s.id === myEnrollment.section_id ||
+              s.instructor_id === myEnrollment.faculty_in_charge_id
+          ) || null
+        : null
+    const relevantEnrollments =
+      user.role === 'INSTRUCTOR' && myInstructorSection
+        ? courseEnrollments.filter((e) =>
+            enrollmentMatchesInstructorSection(e, user.id, myInstructorSection.id)
+          )
+        : courseEnrollments
+    const displayInstructor =
+      myStudentSection ||
+      (myEnrollment?.faculty_in_charge_id
+        ? {
+            instructor_id: myEnrollment.faculty_in_charge_id,
+            name: getUserFullName(myEnrollment.faculty_in_charge_id),
+            title:
+              db.profiles.find((p) => p.user_id === myEnrollment.faculty_in_charge_id)
+                ?.program_or_title || null,
+            avatar_url:
+              db.profiles.find((p) => p.user_id === myEnrollment.faculty_in_charge_id)
+                ?.avatar_url || null,
+          }
+        : null)
+
     const base = {
       id: c.id,
       course_code: c.course_code,
       title: c.title,
       description: c.description,
       academic_term: c.academic_term,
-      instructor_id: c.instructor_id,
+      instructor_id: displayInstructor?.instructor_id ?? c.instructor_id,
       created_at: c.created_at,
       updated_at: c.updated_at,
-      ...(user.role !== 'STUDENT' ? { join_code: c.join_code } : {}),
-      instructor_name: getUserFullName(c.instructor_id),
-      instructor_title: instructorProfile?.program_or_title || null,
-      instructor_avatar: instructorProfile?.avatar_url || null,
-      instructors: getCourseInstructors(c.id),
+      ...(user.role !== 'STUDENT'
+        ? { join_code: myInstructorSection?.join_code ?? c.join_code }
+        : {}),
+      instructor_name: displayInstructor?.name ?? getUserFullName(c.instructor_id),
+      instructor_title: displayInstructor?.title ?? (instructorProfile?.program_or_title || null),
+      instructor_avatar: displayInstructor?.avatar_url ?? (instructorProfile?.avatar_url || null),
+      instructors: sections,
+      sections,
+      my_section: user.role === 'INSTRUCTOR' ? myInstructorSection : myStudentSection,
       assignment_count: db.assignments.filter((a) => a.course_id === c.id).length,
-      enrolled_count: courseEnrollments.filter((e) => e.enrollment_status === 'APPROVED').length,
-      pending_enrollment_count: courseEnrollments.filter((e) => e.enrollment_status === 'PENDING').length,
+      enrolled_count: relevantEnrollments.filter((e) => e.enrollment_status === 'APPROVED').length,
+      pending_enrollment_count: relevantEnrollments.filter((e) => e.enrollment_status === 'PENDING').length,
       co_count: courseOutcomes.length,
       co_attainment_pct,
       co_attained_count,
       enrollment_status,
       enrollment_id: myEnrollment?.id ?? null,
+      section_id: myStudentSection?.id ?? myEnrollment?.section_id ?? null,
+      section_name: myStudentSection?.section_name ?? null,
       status_reason: myEnrollment?.status_reason ?? null,
       final_grade: myEnrollment?.final_grade ?? null,
       final_grade_status: myEnrollment?.final_grade_status ?? null,

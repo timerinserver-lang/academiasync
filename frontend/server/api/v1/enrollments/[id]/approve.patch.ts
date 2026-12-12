@@ -1,5 +1,12 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, getUserFullName, isCourseInstructor, createNotification } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
+  createNotification,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 import type { EnrollmentStatus } from '~/types'
 
@@ -14,8 +21,14 @@ export default defineEventHandler(async (event) => {
   const course = db.courses.find((c) => c.id === enrollment.course_id)
   if (!course) throw notFound('Associated course not found.')
 
-  if (!isCourseInstructor(course.id, user.id)) {
-    throw forbidden('Only an assigned faculty-in-charge can update enrollment statuses.')
+  const mySection = getCourseSectionForInstructor(course.id, user.id)
+  if (
+    !isCourseInstructor(course.id, user.id) ||
+    !enrollmentMatchesInstructorSection(enrollment, user.id, mySection?.id)
+  ) {
+    throw forbidden(
+      'Only the faculty-in-charge of this student’s section can update this enrollment status.'
+    )
   }
   if (enrollment.final_grade_status) {
     throw conflict('Enrollment status cannot be changed after a final grade is recorded.')
@@ -30,6 +43,7 @@ export default defineEventHandler(async (event) => {
 
   enrollment.enrollment_status = nextStatus
   enrollment.status_reason = status_reason
+  enrollment.section_id = enrollment.section_id ?? mySection?.id ?? null
   enrollment.faculty_in_charge_id = user.id
   enrollment.enrolled_at = new Date().toISOString()
 

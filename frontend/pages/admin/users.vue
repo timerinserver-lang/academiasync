@@ -67,6 +67,7 @@ const form = reactive({
   password: 'Password123!',
   course_ids: [] as number[],
   primary_course_ids: [] as number[],
+  section_names: {} as Record<number, string>,
 })
 
 const pendingVerificationCount = computed(
@@ -100,12 +101,30 @@ const programOrTitlePlaceholder = computed(() => {
   return 'e.g. System Administrator'
 })
 
+function nextAutoProvisionSection(courseId: number): string {
+  const course = coursesStore.courses.find((c) => c.id === courseId)
+  const used = new Set(
+    (course?.sections || course?.instructors || []).map((s) => s.section_name.trim().toLowerCase())
+  )
+  for (let i = 0; i < 26; i++) {
+    const candidate = `Section ${String.fromCharCode(65 + i)}`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+  return 'Section A'
+}
+
 function toggleProvisionCourse(courseId: number) {
   if (form.course_ids.includes(courseId)) {
     form.course_ids = form.course_ids.filter((id) => id !== courseId)
     form.primary_course_ids = form.primary_course_ids.filter((id) => id !== courseId)
   } else {
     form.course_ids = [...form.course_ids, courseId]
+    if (!form.section_names[courseId]?.trim()) {
+      form.section_names = {
+        ...form.section_names,
+        [courseId]: nextAutoProvisionSection(courseId),
+      }
+    }
   }
 }
 
@@ -285,6 +304,13 @@ async function handleProvision() {
     if (form.role === 'INSTRUCTOR' && form.course_ids.length > 0) {
       payload.course_ids = form.course_ids
       payload.primary_course_ids = form.primary_course_ids
+      payload.section_names = form.course_ids.reduce(
+        (acc, cid) => {
+          acc[cid] = (form.section_names[cid] || nextAutoProvisionSection(cid)).trim()
+          return acc
+        },
+        {} as Record<number, string>
+      )
     }
     await request<User>('/users', { method: 'POST', body: payload })
     closeProvisionModal()
@@ -295,6 +321,7 @@ async function handleProvision() {
     form.program_or_title = ''
     form.course_ids = []
     form.primary_course_ids = []
+    form.section_names = {}
     successMsg.value = 'User account provisioned successfully.'
     await Promise.all([loadUsers(), coursesStore.fetchCourses().catch(() => {})])
   } catch (err) {
@@ -405,9 +432,9 @@ async function handleProvision() {
                   :key="ac.course_id"
                   class="badge"
                   :class="ac.is_primary ? 'badge-brand' : 'badge-accent'"
-                  :title="ac.title"
+                  :title="`${ac.title}${ac.join_code ? ` · Join Code: ${ac.join_code}` : ''}`"
                 >
-                  {{ ac.course_code }}{{ ac.is_primary ? ' (Primary)' : '' }}
+                  {{ ac.course_code }}<template v-if="ac.section_name"> · {{ ac.section_name }}</template>{{ ac.is_primary ? ' (Primary)' : '' }}
                 </span>
               </div>
               <span v-else-if="u.role === 'INSTRUCTOR'" class="text-xs text-muted">No courses assigned</span>
@@ -623,16 +650,26 @@ async function handleProvision() {
                 </div>
               </label>
 
-              <button
-                v-if="form.course_ids.includes(c.id)"
-                type="button"
-                class="btn btn-xs"
-                :class="form.primary_course_ids.includes(c.id) ? 'btn-primary' : 'btn-outline'"
-                :disabled="creating"
-                @click="toggleProvisionPrimary(c.id)"
-              >
-                {{ form.primary_course_ids.includes(c.id) ? 'Primary Faculty-in-Charge' : 'Co-Instructor' }}
-              </button>
+              <div v-if="form.course_ids.includes(c.id)" class="flex items-center gap-1.5 flex-wrap">
+                <input
+                  v-model="form.section_names[c.id]"
+                  type="text"
+                  class="form-input form-input-xs"
+                  style="width: 108px; padding: 0.2rem 0.45rem; font-size: 0.78rem"
+                  :disabled="creating"
+                  maxlength="40"
+                  placeholder="Section A"
+                />
+                <button
+                  type="button"
+                  class="btn btn-xs"
+                  :class="form.primary_course_ids.includes(c.id) ? 'btn-primary' : 'btn-outline'"
+                  :disabled="creating"
+                  @click="toggleProvisionPrimary(c.id)"
+                >
+                  {{ form.primary_course_ids.includes(c.id) ? 'Primary' : 'Co-Instructor' }}
+                </button>
+              </div>
             </div>
           </div>
         </div>

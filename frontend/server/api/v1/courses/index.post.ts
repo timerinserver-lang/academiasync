@@ -1,5 +1,13 @@
 import { defineEventHandler, readBody } from 'h3'
-import { getDb, nextId, getUserFullName, getCourseInstructors, generateJoinCode } from '~/server/utils/db'
+import {
+  getDb,
+  nextId,
+  getUserFullName,
+  getCourseInstructors,
+  generateJoinCode,
+  generateUniqueSectionJoinCode,
+  nextAvailableSectionName,
+} from '~/server/utils/db'
 import { requireAuth, badRequest, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
@@ -43,16 +51,59 @@ export default defineEventHandler(async (event) => {
   }
   db.courses.push(course)
 
-  // Populate M:N course_instructors bridging table
-  const assignedIds: number[] = Array.isArray(body?.instructor_ids) && body.instructor_ids.length
-    ? [...new Set<number>(body.instructor_ids.map(Number))]
-    : [instructor_id]
+  // Populate M:N course_instructors bridging table (each instructor owns one section)
+  const rawAssignments = Array.isArray(body?.assignments) ? body.assignments : []
+  const assignedIds: number[] =
+    Array.isArray(body?.instructor_ids) && body.instructor_ids.length
+      ? [...new Set<number>(body.instructor_ids.map(Number))]
+      : rawAssignments.length > 0
+        ? [...new Set<number>(rawAssignments.map((a: any) => Number(a.instructor_id)))]
+        : [instructor_id]
   if (!assignedIds.includes(instructor_id)) assignedIds.unshift(instructor_id)
+
+  const sectionNameById = new Map<number, string>()
+  if (body?.section_names && typeof body.section_names === 'object') {
+    for (const [k, v] of Object.entries(body.section_names)) {
+      const val = String(v || '').trim()
+      if (val) sectionNameById.set(Number(k), val)
+    }
+  }
+  for (const a of rawAssignments) {
+    const iid = Number(a.instructor_id)
+    const val = String(a.section_name || '').trim()
+    if (iid > 0 && val) sectionNameById.set(iid, val)
+  }
+  if (body?.section_name && String(body.section_name).trim() && !sectionNameById.has(instructor_id)) {
+    sectionNameById.set(instructor_id, String(body.section_name).trim())
+  }
+
+  const usedNames = new Set<string>()
+  const resolvedNames = new Map<number, string>()
+  for (const insId of assignedIds) {
+    const explicit = sectionNameById.get(insId)
+    if (explicit) {
+      if (usedNames.has(explicit.toLowerCase())) {
+        throw badRequest(`Duplicate section name "${explicit}" within course.`)
+      }
+      usedNames.add(explicit.toLowerCase())
+      resolvedNames.set(insId, explicit)
+    }
+  }
+  for (const insId of assignedIds) {
+    if (!resolvedNames.has(insId)) {
+      const autoName = nextAvailableSectionName(usedNames)
+      usedNames.add(autoName.toLowerCase())
+      resolvedNames.set(insId, autoName)
+    }
+  }
+
   for (const insId of assignedIds) {
     db.course_instructors.push({
       id: nextId('course_instructors'),
       course_id: course.id,
       instructor_id: insId,
+      section_name: resolvedNames.get(insId)!,
+      join_code: generateUniqueSectionJoinCode(),
       is_primary: insId === instructor_id,
       assigned_at: now,
     })
@@ -70,10 +121,12 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  const sections = getCourseInstructors(course.id, user.role)
   return {
     ...course,
     instructor_name: getUserFullName(course.instructor_id),
-    instructors: getCourseInstructors(course.id),
+    instructors: sections,
+    sections,
     assignment_count: 0,
     enrolled_count: 0,
     pending_enrollment_count: 0,

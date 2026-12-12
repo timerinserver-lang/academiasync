@@ -25,10 +25,41 @@ const newCourse = reactive({
   description: '',
   academic_term: 'AY 2025-2026 · 2nd Semester',
   instructor_id: 0,
+  section_name: 'Section A',
   co_instructor_ids: [] as number[],
+  co_section_names: {} as Record<number, string>,
+})
+const enrollChooser = reactive({
+  open: false,
+  course: null as Course | null,
+  section_id: 0,
 })
 const createErrors = ref<string[]>([])
 const creating = ref(false)
+
+watch(
+  () => newCourse.co_instructor_ids.slice(),
+  (ids) => {
+    const used = new Set<string>([newCourse.section_name.trim().toLowerCase() || 'section a'])
+    for (const id of ids) {
+      const existing = newCourse.co_section_names[id]?.trim()
+      if (existing) {
+        used.add(existing.toLowerCase())
+      } else {
+        let next = 'Section B'
+        for (let i = 1; i < 26; i++) {
+          const cand = `Section ${String.fromCharCode(65 + i)}`
+          if (!used.has(cand.toLowerCase())) {
+            next = cand
+            break
+          }
+        }
+        used.add(next.toLowerCase())
+        newCourse.co_section_names[id] = next
+      }
+    }
+  }
+)
 
 onMounted(async () => {
   await coursesStore.fetchCourses()
@@ -40,18 +71,31 @@ onMounted(async () => {
   }
 })
 
-async function handleEnroll(courseId: number) {
+async function submitEnrollmentRequest(courseId: number, sectionId?: number) {
   enrollingId.value = courseId
   feedbackMsg.value = ''
   feedbackErr.value = []
   try {
-    await coursesStore.requestEnrollment(courseId)
-    feedbackMsg.value = 'Enrollment request submitted! Status is now Pending Approval by the faculty-in-charge.'
+    const enr = await coursesStore.requestEnrollment(courseId, undefined, sectionId)
+    enrollChooser.open = false
+    feedbackMsg.value = `Enrollment request submitted${enr.section_name ? ` for ${enr.section_name}` : ''}! Status is now Pending Approval by the faculty-in-charge.`
   } catch (err) {
     feedbackErr.value = extractApiError(err)
   } finally {
     enrollingId.value = null
   }
+}
+
+async function handleEnroll(courseId: number) {
+  const course = coursesStore.courses.find((c) => c.id === courseId)
+  const sections = course?.sections || course?.instructors || []
+  if (sections.length > 1) {
+    enrollChooser.course = course || null
+    enrollChooser.section_id = sections[0].id
+    enrollChooser.open = true
+    return
+  }
+  await submitEnrollmentRequest(courseId, sections[0]?.id)
 }
 
 async function handleJoinByCode() {
@@ -86,6 +130,15 @@ async function handleCreateCourse() {
     const selectedIds = auth.isAdmin
       ? [...new Set([newCourse.instructor_id, ...newCourse.co_instructor_ids].filter((id) => id > 0))]
       : []
+    const sectionNamesPayload: Record<number, string> = {}
+    if (auth.isAdmin && newCourse.instructor_id) {
+      sectionNamesPayload[newCourse.instructor_id] = newCourse.section_name.trim() || 'Section A'
+      for (const coId of newCourse.co_instructor_ids) {
+        if (coId !== newCourse.instructor_id) {
+          sectionNamesPayload[coId] = (newCourse.co_section_names[coId] || '').trim()
+        }
+      }
+    }
     await coursesStore.createCourse({
       course_code: newCourse.course_code,
       title: newCourse.title,
@@ -93,11 +146,15 @@ async function handleCreateCourse() {
       academic_term: newCourse.academic_term.trim() || undefined,
       ...(auth.isAdmin && newCourse.instructor_id ? { instructor_id: newCourse.instructor_id } : {}),
       ...(auth.isAdmin && selectedIds.length ? { instructor_ids: selectedIds } : {}),
+      ...(auth.isAdmin && newCourse.section_name.trim() ? { section_name: newCourse.section_name.trim() } : {}),
+      ...(auth.isAdmin && Object.keys(sectionNamesPayload).length ? { section_names: sectionNamesPayload } : {}),
     })
     newCourse.course_code = ''
     newCourse.title = ''
     newCourse.description = ''
+    newCourse.section_name = 'Section A'
     newCourse.co_instructor_ids = []
+    newCourse.co_section_names = {}
     showCreateModal.value = false
     feedbackMsg.value = 'New course created successfully.'
   } catch (err) {
@@ -272,32 +329,52 @@ const statusOptions = [
           placeholder="e.g. Systems Integration and Architecture"
           required
         />
-        <div v-if="auth.isAdmin && instructorsList.length" class="form-group">
-          <label for="new-course-ins" class="form-label">Primary Faculty-in-Charge *</label>
-          <select id="new-course-ins" v-model.number="newCourse.instructor_id" class="form-select" required>
-            <option v-for="u in instructorsList" :key="u.id" :value="u.id">
-              {{ u.profile.first_name }} {{ u.profile.last_name }} ({{ u.email }})
-            </option>
-          </select>
+        <div v-if="auth.isAdmin && instructorsList.length" class="form-grid-2">
+          <div class="form-group">
+            <label for="new-course-ins" class="form-label">Primary Faculty-in-Charge *</label>
+            <select id="new-course-ins" v-model.number="newCourse.instructor_id" class="form-select" required>
+              <option v-for="u in instructorsList" :key="u.id" :value="u.id">
+                {{ u.profile.first_name }} {{ u.profile.last_name }} ({{ u.email }})
+              </option>
+            </select>
+          </div>
+          <FormField
+            v-model="newCourse.section_name"
+            name="primary_section_name"
+            label="Primary Section Name *"
+            placeholder="Section A"
+            required
+          />
         </div>
         <div
           v-if="auth.isAdmin && instructorsList.filter((u) => u.id !== newCourse.instructor_id).length"
           class="form-group"
         >
-          <span class="form-label">Additional Co-Instructors (Optional)</span>
-          <div class="flex flex-wrap gap-3 mt-1">
-            <label
+          <span class="form-label">Additional Section Instructors (Optional)</span>
+          <div class="flex flex-col gap-2 mt-1">
+            <div
               v-for="u in instructorsList.filter((u) => u.id !== newCourse.instructor_id)"
               :key="u.id"
-              class="flex items-center gap-2 text-sm"
+              class="flex items-center justify-between gap-2 flex-wrap"
             >
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  v-model="newCourse.co_instructor_ids"
+                  type="checkbox"
+                  :value="u.id"
+                />
+                <span>{{ u.profile.first_name }} {{ u.profile.last_name }}</span>
+              </label>
               <input
-                v-model="newCourse.co_instructor_ids"
-                type="checkbox"
-                :value="u.id"
+                v-if="newCourse.co_instructor_ids.includes(u.id)"
+                v-model="newCourse.co_section_names[u.id]"
+                type="text"
+                class="form-input form-input-xs"
+                style="width: 120px; padding: 0.25rem 0.5rem; font-size: 0.8rem"
+                placeholder="Section B"
+                maxlength="40"
               />
-              <span>{{ u.profile.first_name }} {{ u.profile.last_name }}</span>
-            </label>
+            </div>
           </div>
         </div>
         <FormField
@@ -314,6 +391,50 @@ const statusOptions = [
           </button>
         </div>
       </form>
+    </AppModal>
+
+    <!-- Student Multi-Section Chooser Modal -->
+    <AppModal
+      :open="enrollChooser.open"
+      :title="`Choose Section — ${enrollChooser.course?.course_code || ''}`"
+      subtitle="Select the section and faculty-in-charge you are enrolling under. You can only belong to one section per course."
+      @close="enrollChooser.open = false"
+    >
+      <div v-if="enrollChooser.course" class="flex flex-col gap-2 mb-4">
+        <label
+          v-for="sec in (enrollChooser.course.sections || enrollChooser.course.instructors || [])"
+          :key="sec.id"
+          class="section-choice-row"
+          :class="{ 'is-picked': enrollChooser.section_id === sec.id }"
+        >
+          <input
+            v-model="enrollChooser.section_id"
+            type="radio"
+            name="enroll_section_choice"
+            :value="sec.id"
+          />
+          <div class="flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="badge badge-brand">{{ sec.section_name }}</span>
+              <strong class="text-sm">{{ sec.name }}</strong>
+            </div>
+            <div class="text-xs text-muted mt-1">
+              {{ sec.title || 'Faculty-in-Charge' }} · {{ pluralize(sec.enrolled_count || 0, 'enrolled student') }}
+            </div>
+          </div>
+        </label>
+      </div>
+      <div class="flex justify-between gap-2">
+        <button type="button" class="btn btn-ghost btn-sm" @click="enrollChooser.open = false">Cancel</button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="!enrollChooser.section_id || enrollingId === enrollChooser.course?.id"
+          @click="enrollChooser.course && submitEnrollmentRequest(enrollChooser.course.id, enrollChooser.section_id)"
+        >
+          {{ enrollingId === enrollChooser.course?.id ? 'Submitting...' : 'Submit Enrollment Request' }}
+        </button>
+      </div>
     </AppModal>
   </div>
 </template>
@@ -378,5 +499,19 @@ const statusOptions = [
   background: var(--brand-700);
   border-color: var(--brand-700);
   color: #ffffff;
+}
+.section-choice-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+.section-choice-row.is-picked {
+  background: var(--brand-50);
+  border-color: var(--brand-500, #6366f1);
 }
 </style>

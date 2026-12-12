@@ -60,10 +60,13 @@ export interface DbCourse {
 }
 
 // Bridging table: COURSES (N) <-> (N) INSTRUCTORS
+// Each row represents one Instructor's dedicated Section within a Course.
 export interface DbCourseInstructor {
   id: number
   course_id: number
   instructor_id: number
+  section_name: string
+  join_code: string
   is_primary: boolean
   assigned_at: string
 }
@@ -103,6 +106,7 @@ export interface DbEnrollment {
   id: number
   student_id: number
   course_id: number
+  section_id?: number | null
   faculty_in_charge_id: number | null
   enrollment_status: EnrollmentStatus
   status_reason?: string | null
@@ -496,11 +500,11 @@ function createInitialDb(): DatabaseState {
       },
     ],
     course_instructors: [
-      { id: 1, course_id: 1, instructor_id: 2, is_primary: true, assigned_at: daysAgo(55) },
-      { id: 2, course_id: 1, instructor_id: 5, is_primary: false, assigned_at: daysAgo(40) },
-      { id: 3, course_id: 2, instructor_id: 5, is_primary: true, assigned_at: daysAgo(50) },
-      { id: 4, course_id: 3, instructor_id: 2, is_primary: true, assigned_at: daysAgo(48) },
-      { id: 5, course_id: 4, instructor_id: 5, is_primary: true, assigned_at: daysAgo(42) },
+      { id: 1, course_id: 1, instructor_id: 2, section_name: 'Section A', join_code: 'ITE18A', is_primary: true, assigned_at: daysAgo(55) },
+      { id: 2, course_id: 1, instructor_id: 5, section_name: 'Section B', join_code: 'ITE18B', is_primary: false, assigned_at: daysAgo(40) },
+      { id: 3, course_id: 2, instructor_id: 5, section_name: 'Section A', join_code: 'IT210A', is_primary: true, assigned_at: daysAgo(50) },
+      { id: 4, course_id: 3, instructor_id: 2, section_name: 'Section A', join_code: 'IT101A', is_primary: true, assigned_at: daysAgo(48) },
+      { id: 5, course_id: 4, instructor_id: 5, section_name: 'Section A', join_code: 'IT220A', is_primary: true, assigned_at: daysAgo(42) },
     ],
     course_modules: [
       {
@@ -689,6 +693,7 @@ function createInitialDb(): DatabaseState {
         id: 1,
         student_id: 1,
         course_id: 1,
+        section_id: 1,
         faculty_in_charge_id: 2,
         enrollment_status: 'APPROVED',
         enrolled_at: daysAgo(45),
@@ -697,6 +702,7 @@ function createInitialDb(): DatabaseState {
         id: 2,
         student_id: 1,
         course_id: 2,
+        section_id: 3,
         faculty_in_charge_id: 5,
         enrollment_status: 'APPROVED',
         enrolled_at: daysAgo(44),
@@ -705,6 +711,7 @@ function createInitialDb(): DatabaseState {
         id: 3,
         student_id: 1,
         course_id: 3,
+        section_id: 4,
         faculty_in_charge_id: 2,
         enrollment_status: 'PENDING',
         enrolled_at: daysAgo(2),
@@ -714,6 +721,7 @@ function createInitialDb(): DatabaseState {
         id: 4,
         student_id: 4,
         course_id: 1,
+        section_id: 1,
         faculty_in_charge_id: 2,
         enrollment_status: 'APPROVED',
         enrolled_at: daysAgo(43),
@@ -722,6 +730,7 @@ function createInitialDb(): DatabaseState {
         id: 5,
         student_id: 4,
         course_id: 2,
+        section_id: 3,
         faculty_in_charge_id: 5,
         enrollment_status: 'REJECTED',
         enrolled_at: daysAgo(20),
@@ -731,6 +740,7 @@ function createInitialDb(): DatabaseState {
         id: 6,
         student_id: 6,
         course_id: 1,
+        section_id: 1,
         faculty_in_charge_id: 2,
         enrollment_status: 'PENDING',
         enrolled_at: daysAgo(1),
@@ -740,6 +750,7 @@ function createInitialDb(): DatabaseState {
         id: 7,
         student_id: 7,
         course_id: 1,
+        section_id: 1,
         faculty_in_charge_id: 2,
         enrollment_status: 'DROPPED',
         enrolled_at: daysAgo(30),
@@ -1486,15 +1497,58 @@ export function formatUser(userId: number) {
 export function generateJoinCode(): string {
   const db = getDb()
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  for (let attempt = 0; attempt < 10; attempt++) {
+  for (let attempt = 0; attempt < 15; attempt++) {
     const bytes = crypto.randomBytes(6)
     let code = ''
     for (let i = 0; i < 6; i++) {
       code += alphabet[bytes[i] % alphabet.length]
     }
-    if (!db.courses.some((c) => c.join_code === code)) return code
+    if (
+      !db.courses.some((c) => c.join_code === code) &&
+      !db.course_instructors.some((ci) => ci.join_code === code)
+    ) {
+      return code
+    }
   }
   return `CRS${Date.now().toString(36).toUpperCase().slice(-5)}`
+}
+
+export function generateUniqueSectionJoinCode(): string {
+  return generateJoinCode()
+}
+
+export function nextAvailableSectionName(existingNames: Iterable<string>): string {
+  const used = new Set(Array.from(existingNames, (n) => n.trim().toLowerCase()))
+  for (let i = 0; i < 26; i++) {
+    const candidate = `Section ${String.fromCharCode(65 + i)}`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+  let n = 27
+  while (used.has(`section ${n}`)) n++
+  return `Section ${n}`
+}
+
+export function getCourseSectionForInstructor(courseId: number, instructorId: number) {
+  const db = getDb()
+  return (
+    db.course_instructors.find(
+      (ci) => ci.course_id === courseId && ci.instructor_id === instructorId
+    ) || null
+  )
+}
+
+export function enrollmentMatchesInstructorSection(
+  enrollment: Pick<DbEnrollment, 'course_id' | 'section_id' | 'faculty_in_charge_id'>,
+  instructorId: number,
+  sectionId?: number | null
+): boolean {
+  const db = getDb()
+  if (enrollment.section_id) {
+    const sec = db.course_instructors.find((ci) => ci.id === enrollment.section_id)
+    if (sec) return sec.instructor_id === instructorId
+    if (sectionId) return enrollment.section_id === sectionId
+  }
+  return enrollment.faculty_in_charge_id === instructorId
 }
 
 export function createNotification(
@@ -1533,18 +1587,26 @@ export function getUserFullName(userId: number): string {
   return `${p.first_name} ${p.last_name}`.trim()
 }
 
-export function getCourseInstructors(courseId: number) {
+export function getCourseInstructors(courseId: number, viewerRole?: Role) {
   const db = getDb()
+  const courseEnrollments = db.enrollments.filter((e) => e.course_id === courseId)
   const rows = db.course_instructors
     .filter((ci) => ci.course_id === courseId)
     .sort((a, b) => (a.is_primary === b.is_primary ? a.id - b.id : a.is_primary ? -1 : 1))
   return rows.map((ci) => {
     const u = db.users.find((x) => x.id === ci.instructor_id)
     const p = db.profiles.find((x) => x.user_id === ci.instructor_id)
+    const matching = courseEnrollments.filter((e) =>
+      enrollmentMatchesInstructorSection(e, ci.instructor_id, ci.id)
+    )
     return {
       id: ci.id,
       course_id: ci.course_id,
       instructor_id: ci.instructor_id,
+      section_name: ci.section_name || 'Section A',
+      ...(viewerRole !== 'STUDENT' ? { join_code: ci.join_code } : {}),
+      enrolled_count: matching.filter((e) => e.enrollment_status === 'APPROVED').length,
+      pending_count: matching.filter((e) => e.enrollment_status === 'PENDING').length,
       name: getUserFullName(ci.instructor_id),
       email: u?.email || '',
       institutional_id: p?.institutional_id || null,

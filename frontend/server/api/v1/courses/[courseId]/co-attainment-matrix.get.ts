@@ -1,5 +1,11 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 import {
   computeCsuGradingSummary,
@@ -27,8 +33,14 @@ export default defineEventHandler((event): ClassCOAttainmentMatrix => {
     weight_pct: co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length),
   }))
 
+  const mySection =
+    user.role === 'INSTRUCTOR' ? getCourseSectionForInstructor(courseId, user.id) : null
   const approvedEnrollments = db.enrollments.filter(
-    (e) => e.course_id === courseId && e.enrollment_status === 'APPROVED'
+    (e) =>
+      e.course_id === courseId &&
+      e.enrollment_status === 'APPROVED' &&
+      (user.role !== 'INSTRUCTOR' ||
+        enrollmentMatchesInstructorSection(e, user.id, mySection?.id))
   )
   const courseAssignments = db.assignments.filter((a) => a.course_id === courseId)
 
@@ -84,12 +96,21 @@ export default defineEventHandler((event): ClassCOAttainmentMatrix => {
       }))
     )
 
+    const enrSection = enr.section_id
+      ? db.course_instructors.find((ci) => ci.id === enr.section_id)
+      : db.course_instructors.find(
+          (ci) => ci.course_id === courseId && ci.instructor_id === enr.faculty_in_charge_id
+        )
+
     return {
       enrollment_id: enr.id,
       student_id: enr.student_id,
       student_name: getUserFullName(enr.student_id),
       institutional_id: profile?.institutional_id ?? null,
       program_or_title: profile?.program_or_title ?? null,
+      section_id: enrSection?.id ?? enr.section_id ?? null,
+      section_name: enrSection?.section_name ?? null,
+      instructor_name: enr.faculty_in_charge_id ? getUserFullName(enr.faculty_in_charge_id) : null,
       outcomes: outcomeSummaries.map(({ co_weight_pct: _w, ...rest }) => rest),
       weighted_average_pct: csu_grading.weighted_average_pct,
       attained_count: outcomeSummaries.filter((o) => o.effective_attained).length,

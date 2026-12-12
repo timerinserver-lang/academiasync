@@ -4,6 +4,8 @@ import {
   nextId,
   getUserFullName,
   isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
   createNotification,
 } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
@@ -38,6 +40,10 @@ export default defineEventHandler(async (event) => {
     (e) => e.id === enrollment_id && e.course_id === courseId && e.enrollment_status === 'APPROVED'
   )
   if (!enr) throw notFound('Approved enrollment not found in this course.')
+  const mySection = getCourseSectionForInstructor(courseId, user.id)
+  if (!enrollmentMatchesInstructorSection(enr, user.id, mySection?.id)) {
+    throw forbidden('You can only record interventions for students in your own section.')
+  }
 
   const co = db.course_outcomes.find((c) => c.id === co_id && c.course_id === courseId)
   if (!co) throw notFound('Course Outcome not found in this course.')

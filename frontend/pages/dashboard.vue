@@ -281,19 +281,19 @@ function urgencyBadge(dueIso: string) {
                     <td>
                       <div class="flex flex-wrap gap-2">
                         <span
-                          v-for="ins in (c.instructors?.length ? c.instructors : [{ instructor_id: c.instructor_id, name: c.instructor_name || 'Unassigned', is_primary: true }])"
+                          v-for="ins in ((c.sections?.length ? c.sections : c.instructors)?.length ? (c.sections || c.instructors) : [{ instructor_id: c.instructor_id, name: c.instructor_name || 'Unassigned', section_name: 'Section A', is_primary: true }])"
                           :key="ins.instructor_id"
                           class="badge"
                           :class="ins.is_primary ? 'badge-brand' : 'badge-accent'"
                         >
-                          {{ ins.name }}{{ ins.is_primary ? ' (Primary)' : '' }}
+                          {{ ins.section_name }}: {{ ins.name }}
                         </span>
                       </div>
                     </td>
                     <td class="text-sm cell-nowrap">{{ c.enrolled_count || 0 }} students</td>
                     <td class="cell-nowrap">
                       <button type="button" class="btn btn-primary btn-sm" @click="assignTarget = c">
-                        Assign Instructors
+                        Manage Sections
                       </button>
                     </td>
                   </tr>

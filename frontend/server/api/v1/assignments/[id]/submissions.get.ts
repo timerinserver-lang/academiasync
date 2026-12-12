@@ -1,5 +1,11 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -14,14 +20,33 @@ export default defineEventHandler((event) => {
   if (user.role === 'INSTRUCTOR' && (!course || !isCourseInstructor(course.id, user.id))) {
     throw forbidden('You can only view submissions for courses you teach.')
   }
+  const mySection =
+    user.role === 'INSTRUCTOR' && course
+      ? getCourseSectionForInstructor(course.id, user.id)
+      : null
 
   return db.submissions
     .filter((s) => s.assignment_id === id)
+    .filter((s) => {
+      if (user.role !== 'INSTRUCTOR') return true
+      const enr = db.enrollments.find(
+        (e) => e.course_id === assignment.course_id && e.student_id === s.student_id
+      )
+      return enr ? enrollmentMatchesInstructorSection(enr, user.id, mySection?.id) : false
+    })
     .map((s) => {
       const stu = db.users.find((u) => u.id === s.student_id)
       const prof = db.profiles.find((p) => p.user_id === s.student_id)
+      const enr = db.enrollments.find(
+        (e) => e.course_id === assignment.course_id && e.student_id === s.student_id
+      )
+      const sec = enr?.section_id
+        ? db.course_instructors.find((ci) => ci.id === enr.section_id)
+        : null
       return {
         ...s,
+        section_id: sec?.id ?? enr?.section_id ?? null,
+        section_name: sec?.section_name ?? null,
         student_name: getUserFullName(s.student_id),
         student_email: stu?.email,
         student_institutional_id: prof?.institutional_id || null,

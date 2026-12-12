@@ -17,7 +17,12 @@ const assignmentId = computed(() => Number(route.params.id))
 const assignment = computed(() => coursesStore.currentAssignment)
 
 const statusFilter = ref<'ALL' | 'UNGRADED' | 'RETURNED' | 'GRADED' | 'MISSING'>('ALL')
+const sectionFilter = ref<string>('ALL')
 const searchQuery = ref('')
+
+const courseSections = computed(
+  () => coursesStore.current?.sections || coursesStore.current?.instructors || []
+)
 
 onMounted(async () => {
   await Promise.all([
@@ -35,6 +40,10 @@ const missingStudents = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return roster.filter((stu) => {
     if (stu.status !== 'APPROVED' || submittedIds.has(stu.student_id)) return false
+    if (auth.isInstructor && stu.in_other_section) return false
+    if (auth.isAdmin && sectionFilter.value !== 'ALL' && String(stu.section_id || '') !== sectionFilter.value) {
+      return false
+    }
     if (!q) return true
     return (
       `${stu.first_name} ${stu.last_name}`.toLowerCase().includes(q) ||
@@ -53,6 +62,9 @@ const filteredSubmissions = computed(() => {
     if (statusFilter.value === 'RETURNED' && s.submission_status !== 'RETURNED') return false
     if (statusFilter.value === 'GRADED' && s.submission_status !== 'GRADED') return false
     if (statusFilter.value === 'MISSING') return false
+    if (auth.isAdmin && sectionFilter.value !== 'ALL' && String(s.section_id || '') !== sectionFilter.value) {
+      return false
+    }
     if (!q) return true
     return (
       (s.student_name || '').toLowerCase().includes(q) ||
@@ -199,12 +211,26 @@ const avgScorePct = computed(() => {
             Missing ({{ missingStudents.length }})
           </button>
         </div>
-        <input
-          v-model="searchQuery"
-          type="search"
-          class="form-input grading-search"
-          placeholder="Search student name or ID..."
-        />
+        <div class="flex items-center gap-2 flex-wrap">
+          <select
+            v-if="auth.isAdmin && courseSections.length > 1"
+            v-model="sectionFilter"
+            aria-label="Filter by section"
+            class="form-select"
+            style="width: auto; min-width: 150px"
+          >
+            <option value="ALL">All Sections</option>
+            <option v-for="sec in courseSections" :key="sec.id" :value="String(sec.id)">
+              {{ sec.section_name }} ({{ sec.name }})
+            </option>
+          </select>
+          <input
+            v-model="searchQuery"
+            type="search"
+            class="form-input grading-search"
+            placeholder="Search student name or ID..."
+          />
+        </div>
       </div>
 
       <!-- Missing / Not Submitted Table -->
@@ -225,6 +251,7 @@ const avgScorePct = computed(() => {
             <thead>
               <tr>
                 <th>Student</th>
+                <th>Section</th>
                 <th>Student ID</th>
                 <th>Program</th>
                 <th>Action</th>
@@ -235,6 +262,10 @@ const avgScorePct = computed(() => {
                 <td>
                   <div class="fw-600">{{ stu.first_name }} {{ stu.last_name }}</div>
                   <div class="text-xs text-muted">{{ stu.email }}</div>
+                </td>
+                <td class="text-xs">
+                  <span v-if="stu.section_name" class="badge badge-slate">{{ stu.section_name }}</span>
+                  <span v-else class="text-muted">—</span>
                 </td>
                 <td class="text-sm">{{ stu.institutional_id || '—' }}</td>
                 <td class="text-sm">{{ stu.program_or_title || '—' }}</td>
@@ -261,13 +292,17 @@ const avgScorePct = computed(() => {
         />
 
         <div v-else class="stack">
-          <RubricGradeForm
-            v-for="sub in filteredSubmissions"
-            :key="sub.id"
-            :assignment="assignment"
-            :submission="sub"
-            :read-only="auth.isAdmin"
-          />
+          <div v-for="sub in filteredSubmissions" :key="sub.id">
+            <div v-if="sub.section_name" class="flex items-center gap-2 mb-1">
+              <span class="badge badge-slate">{{ sub.section_name }}</span>
+              <span class="text-xs text-muted fw-600">{{ sub.student_name }}</span>
+            </div>
+            <RubricGradeForm
+              :assignment="assignment"
+              :submission="sub"
+              :read-only="auth.isAdmin"
+            />
+          </div>
         </div>
       </template>
     </template>

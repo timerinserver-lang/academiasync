@@ -4,6 +4,8 @@ import {
   nextId,
   getUserFullName,
   isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
   createNotification,
 } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
@@ -23,6 +25,16 @@ export default defineEventHandler(async (event) => {
   const course = db.courses.find((c) => c.id === assignment.course_id)
   if (!course || !isCourseInstructor(course.id, user.id)) {
     throw forbidden('Only an assigned course instructor can grade submissions.')
+  }
+  const mySection = getCourseSectionForInstructor(course.id, user.id)
+  const studentEnrollment = db.enrollments.find(
+    (e) => e.course_id === course.id && e.student_id === submission.student_id
+  )
+  if (
+    studentEnrollment &&
+    !enrollmentMatchesInstructorSection(studentEnrollment, user.id, mySection?.id)
+  ) {
+    throw forbidden('You can only grade submissions for students assigned to your section.')
   }
 
   const body = await readBody(event)

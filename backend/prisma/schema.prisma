@@ -138,16 +138,21 @@ model Course {
 }
 
 // Bridging table for M:N relationship: COURSES (N) — (N) INSTRUCTORS
+// Each row represents one Instructor's dedicated Section within a Course.
 model CourseInstructor {
-  id           Int      @id @default(autoincrement())
-  courseId     Int      @map("course_id")
-  instructorId Int      @map("instructor_id")
-  isPrimary    Boolean  @default(false) @map("is_primary")
-  assignedAt   DateTime @default(now()) @map("assigned_at") @db.Timestamptz
-  course       Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  instructor   User     @relation("InstructorCourseBridge", fields: [instructorId], references: [id], onDelete: Cascade)
+  id           Int          @id @default(autoincrement())
+  courseId     Int          @map("course_id")
+  instructorId Int          @map("instructor_id")
+  sectionName  String       @default("Section A") @map("section_name") @db.VarChar(60)
+  joinCode     String       @unique @map("join_code") @db.VarChar(20)
+  isPrimary    Boolean      @default(false) @map("is_primary")
+  assignedAt   DateTime     @default(now()) @map("assigned_at") @db.Timestamptz
+  course       Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  instructor   User         @relation("InstructorCourseBridge", fields: [instructorId], references: [id], onDelete: Cascade)
+  enrollments  Enrollment[]
 
   @@unique([courseId, instructorId])
+  @@unique([courseId, sectionName])
   @@index([instructorId])
   @@map("course_instructors")
 }
@@ -203,6 +208,7 @@ model Enrollment {
   id                Int              @id @default(autoincrement())
   studentId         Int              @map("student_id")
   courseId          Int              @map("course_id")
+  sectionId         Int?             @map("section_id")
   facultyInChargeId Int?             @map("faculty_in_charge_id")
   enrollmentStatus  EnrollmentStatus @default(PENDING) @map("enrollment_status")
   statusReason      String?          @map("status_reason")
@@ -217,12 +223,14 @@ model Enrollment {
 
   student         User                 @relation("EnrollmentStudent", fields: [studentId], references: [id])
   course          Course               @relation(fields: [courseId], references: [id])
+  section         CourseInstructor?    @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   facultyInCharge User?                @relation("EnrollmentFaculty", fields: [facultyInChargeId], references: [id])
   gradedBy        User?                @relation("EnrollmentGrader", fields: [gradedById], references: [id])
   interventions   CourseIntervention[]
 
   @@unique([studentId, courseId])
   @@index([courseId, enrollmentStatus])
+  @@index([sectionId])
   @@map("enrollments")
 }
 

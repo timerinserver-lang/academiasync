@@ -1,5 +1,13 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, getUserFullName, getCourseInstructors, isCourseInstructor, generateJoinCode } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  getCourseInstructors,
+  isCourseInstructor,
+  generateJoinCode,
+  generateUniqueSectionJoinCode,
+  getCourseSectionForInstructor,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler(async (event) => {
@@ -42,16 +50,39 @@ export default defineEventHandler(async (event) => {
     course.description = body.description ? String(body.description).trim() : null
   }
   if (body?.regenerate_join_code) {
-    course.join_code = generateJoinCode()
+    if (user.role === 'INSTRUCTOR') {
+      const mySec = getCourseSectionForInstructor(courseId, user.id)
+      if (mySec) {
+        mySec.join_code = generateUniqueSectionJoinCode()
+      } else {
+        course.join_code = generateJoinCode()
+      }
+    } else if (body?.section_id) {
+      const sec = db.course_instructors.find(
+        (ci) => ci.id === Number(body.section_id) && ci.course_id === courseId
+      )
+      if (!sec) throw notFound('Target section not found in this course.')
+      sec.join_code = generateUniqueSectionJoinCode()
+    } else {
+      course.join_code = generateJoinCode()
+    }
   }
   course.updated_at = new Date().toISOString()
 
   const instructorProfile = db.profiles.find((p) => p.user_id === course.instructor_id)
+  const sections = getCourseInstructors(course.id, user.role)
+  const mySection =
+    user.role === 'INSTRUCTOR'
+      ? sections.find((s) => s.instructor_id === user.id) || null
+      : null
   return {
     ...course,
+    join_code: mySection?.join_code ?? course.join_code,
     instructor_name: getUserFullName(course.instructor_id),
     instructor_title: instructorProfile?.program_or_title || null,
     instructor_avatar: instructorProfile?.avatar_url || null,
-    instructors: getCourseInstructors(course.id),
+    instructors: sections,
+    sections,
+    my_section: mySection,
   }
 })

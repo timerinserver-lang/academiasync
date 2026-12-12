@@ -34,6 +34,9 @@ export default defineEventHandler((event) => {
           course_id: c.id,
           course_code: c.course_code,
           title: c.title,
+          section_id: link?.id,
+          section_name: link?.section_name,
+          join_code: link?.join_code ?? null,
           is_primary: link ? link.is_primary : c.instructor_id === u.id,
         }
       })

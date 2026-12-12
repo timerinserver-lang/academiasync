@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { fullNameOf } from '../common/mappers';
+import { enrollmentMatchesInstructorSection } from '../common/section.util';
 import { toUploadedFileMeta } from './multer.config';
 
 @Injectable()
@@ -17,7 +18,7 @@ export class SubmissionsService {
     private notifications: NotificationsService,
   ) {}
 
-  private mapSubmission(s: any) {
+  private mapSubmission(s: any, enrollment?: any) {
     return {
       id: s.id,
       assignment_id: s.assignmentId,
@@ -48,6 +49,8 @@ export class SubmissionsService {
       assignment_co_code: s.assignment?.outcome?.coCode,
       course_id: s.assignment?.course?.id,
       course_code: s.assignment?.course?.courseCode,
+      section_id: enrollment?.sectionId ?? null,
+      section_name: enrollment?.section?.sectionName ?? null,
       attachments: (s.attachments || []).map((att: any) => ({
         id: att.id,
         submission_id: att.submissionId,
@@ -135,7 +138,27 @@ export class SubmissionsService {
       },
       orderBy: { submittedAt: 'desc' },
     });
-    return rows.map((s) => this.mapSubmission(s));
+    const enrollments = await this.prisma.enrollment.findMany({
+      where: {
+        courseId: { in: [...new Set(rows.map((r) => r.assignment.courseId))] },
+      },
+      include: { section: true },
+    });
+    const enrByKey = new Map(
+      enrollments.map((e) => [`${e.studentId}:${e.courseId}`, e]),
+    );
+    const filtered =
+      actor.role === 'INSTRUCTOR'
+        ? rows.filter((s) => {
+            const enr = enrByKey.get(`${s.studentId}:${s.assignment.courseId}`);
+            return enr
+              ? enrollmentMatchesInstructorSection(enr as any, actor.sub)
+              : s.assignment.course.instructorId === actor.sub;
+          })
+        : rows;
+    return filtered.map((s) =>
+      this.mapSubmission(s, enrByKey.get(`${s.studentId}:${s.assignment.courseId}`)),
+    );
   }
 
   async listForAssignment(assignmentId: number, actor: any) {
@@ -144,28 +167,44 @@ export class SubmissionsService {
       include: { course: { include: { instructors: true } } },
     });
     if (!a) throw new NotFoundException('Assignment not found.');
-    const isAssigned =
-      a.course.instructorId === actor.sub ||
-      a.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    const mySection =
+      actor.role === 'INSTRUCTOR'
+        ? a.course.instructors.find((ci) => ci.instructorId === actor.sub) || null
+        : null;
+    const isAssigned = a.course.instructorId === actor.sub || Boolean(mySection);
     if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException('You can only view submissions for courses you teach.');
     }
-    const rows = await this.prisma.submission.findMany({
-      where: { assignmentId },
-      include: {
-        student: { include: { profile: true } },
-        gradedBy: { include: { profile: true } },
-        assignment: { include: { course: true, outcome: true } },
-        attachments: true,
-        rubricScores: { include: { rubric: true } },
-        histories: {
-          include: { actedBy: { include: { profile: true } } },
-          orderBy: { versionNumber: 'asc' },
+    const [rows, enrollments] = await Promise.all([
+      this.prisma.submission.findMany({
+        where: { assignmentId },
+        include: {
+          student: { include: { profile: true } },
+          gradedBy: { include: { profile: true } },
+          assignment: { include: { course: true, outcome: true } },
+          attachments: true,
+          rubricScores: { include: { rubric: true } },
+          histories: {
+            include: { actedBy: { include: { profile: true } } },
+            orderBy: { versionNumber: 'asc' },
+          },
         },
-      },
-      orderBy: { submittedAt: 'desc' },
-    });
-    return rows.map((s) => this.mapSubmission(s));
+        orderBy: { submittedAt: 'desc' },
+      }),
+      this.prisma.enrollment.findMany({
+        where: { courseId: a.courseId },
+        include: { section: true },
+      }),
+    ]);
+    const enrByStudent = new Map(enrollments.map((e) => [e.studentId, e]));
+    const visible =
+      actor.role === 'INSTRUCTOR'
+        ? rows.filter((s) => {
+            const enr = enrByStudent.get(s.studentId);
+            return enr ? enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection?.id) : false;
+          })
+        : rows;
+    return visible.map((s) => this.mapSubmission(s, enrByStudent.get(s.studentId)));
   }
 
   async submit(
@@ -360,11 +399,22 @@ export class SubmissionsService {
       },
     });
     if (!sub) throw new NotFoundException('Submission not found.');
-    const isAssigned =
-      sub.assignment.course.instructorId === actor.sub ||
-      sub.assignment.course.instructors.some((ci) => ci.instructorId === actor.sub);
+    const mySection = sub.assignment.course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
+    const isAssigned = sub.assignment.course.instructorId === actor.sub || Boolean(mySection);
     if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
       throw new ForbiddenException('Only an assigned course instructor can grade submissions.');
+    }
+    const studentEnrollment = await this.prisma.enrollment.findUnique({
+      where: { studentId_courseId: { studentId: sub.studentId, courseId: sub.assignment.courseId } },
+      include: { section: true },
+    });
+    if (
+      studentEnrollment &&
+      !enrollmentMatchesInstructorSection(studentEnrollment as any, actor.sub, mySection?.id)
+    ) {
+      throw new ForbiddenException(
+        'You can only grade submissions for students assigned to your section.',
+      );
     }
 
     const action = String(dto.submissionStatus || dto.submission_status || 'GRADED').toUpperCase();

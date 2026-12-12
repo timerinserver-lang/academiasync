@@ -8,6 +8,11 @@ import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { mapUser } from '../common/mappers';
+import {
+  enrollmentMatchesInstructorSection,
+  generateUniqueSectionJoinCode,
+  nextAvailableSectionName,
+} from '../common/section.util';
 
 @Injectable()
 export class UsersService {
@@ -37,7 +42,15 @@ export class UsersService {
       if (u.role !== 'INSTRUCTOR') return mapped;
       const byCourseId = new Map<
         number,
-        { course_id: number; course_code: string; title: string; is_primary: boolean }
+        {
+          course_id: number;
+          course_code: string;
+          title: string;
+          section_id?: number;
+          section_name?: string;
+          join_code?: string | null;
+          is_primary: boolean;
+        }
       >();
       for (const c of u.taughtCourses) {
         byCourseId.set(c.id, {
@@ -52,6 +65,9 @@ export class UsersService {
           course_id: ci.course.id,
           course_code: ci.course.courseCode,
           title: ci.course.title,
+          section_id: ci.id,
+          section_name: ci.sectionName,
+          join_code: ci.joinCode,
           is_primary: ci.isPrimary || byCourseId.get(ci.course.id)?.is_primary || false,
         });
       }
@@ -68,11 +84,15 @@ export class UsersService {
       throw new NotFoundException('Active instructor not found.');
     }
 
-    const rawCourseIds = Array.isArray(dto.course_ids)
-      ? dto.course_ids
-      : Array.isArray(dto.courseIds)
-        ? dto.courseIds
-        : [];
+    const rawAssignments = Array.isArray(dto.assignments) ? dto.assignments : [];
+    const rawCourseIds =
+      rawAssignments.length > 0
+        ? rawAssignments.map((a: any) => Number(a.course_id ?? a.courseId))
+        : Array.isArray(dto.course_ids)
+          ? dto.course_ids
+          : Array.isArray(dto.courseIds)
+            ? dto.courseIds
+            : [];
     const courseIds: number[] = [
       ...new Set<number>(rawCourseIds.map((id: any) => Number(id)).filter((id: number) => id > 0)),
     ];
@@ -82,6 +102,20 @@ export class UsersService {
         ? dto.primaryCourseIds
         : [];
     const primarySet = new Set<number>(rawPrimaryIds.map((id: any) => Number(id)));
+    const sectionNameByCourse = new Map<number, string>();
+    const rawSectionNames = dto.section_names || dto.sectionNames;
+    if (rawSectionNames && typeof rawSectionNames === 'object') {
+      for (const [k, v] of Object.entries(rawSectionNames)) {
+        const val = String(v || '').trim();
+        if (val) sectionNameByCourse.set(Number(k), val);
+      }
+    }
+    for (const a of rawAssignments) {
+      const cid = Number(a.course_id ?? a.courseId);
+      const val = String(a.section_name ?? a.sectionName ?? '').trim();
+      if (cid > 0 && val) sectionNameByCourse.set(cid, val);
+      if (cid > 0 && (a.is_primary || a.isPrimary)) primarySet.add(cid);
+    }
 
     if (courseIds.length > 0) {
       const found = await this.prisma.course.findMany({
@@ -97,18 +131,60 @@ export class UsersService {
       where: {
         OR: [{ instructorId: userId }, { instructors: { some: { instructorId: userId } } }],
       },
-      include: { instructors: true },
+      include: {
+        instructors: true,
+        enrollments: { include: { section: true } },
+      },
     });
 
     for (const course of currentlyAssigned) {
       if (!courseIds.includes(course.id)) {
+        const myLink = course.instructors.find((ci) => ci.instructorId === userId);
         const otherLinks = course.instructors.filter((ci) => ci.instructorId !== userId);
         if (otherLinks.length === 0) {
           throw new BadRequestException(
             `Cannot unassign from ${course.courseCode} because every course must have at least one instructor. Assign a replacement instructor first.`,
           );
         }
+        const activeCount = course.enrollments.filter(
+          (e) =>
+            ['APPROVED', 'PENDING'].includes(e.enrollmentStatus) &&
+            enrollmentMatchesInstructorSection(e as any, userId, myLink?.id),
+        ).length;
+        if (activeCount > 0) {
+          throw new ConflictException(
+            `Cannot unassign from ${course.courseCode} (${myLink?.sectionName || 'assigned section'}) while ${activeCount} active/pending student(s) remain in that section. Reassign those students first.`,
+          );
+        }
       }
+    }
+
+    const resolvedPerCourse = new Map<
+      number,
+      { existing?: any; sectionName: string; joinCode?: string; wantsPrimary: boolean }
+    >();
+    for (const cid of courseIds) {
+      const links = await this.prisma.courseInstructor.findMany({ where: { courseId: cid } });
+      const existing = links.find((ci) => ci.instructorId === userId);
+      const otherNames = links
+        .filter((ci) => ci.instructorId !== userId)
+        .map((ci) => ci.sectionName);
+      const requestedName = sectionNameByCourse.get(cid);
+      if (requestedName) {
+        const dup = otherNames.some(
+          (n) => n.trim().toLowerCase() === requestedName.toLowerCase(),
+        );
+        if (dup) {
+          throw new ConflictException(
+            `Section "${requestedName}" is already assigned to another instructor in this course.`,
+          );
+        }
+      }
+      const sectionName =
+        requestedName || existing?.sectionName || nextAvailableSectionName(otherNames);
+      const joinCode = existing ? undefined : await generateUniqueSectionJoinCode(this.prisma);
+      const wantsPrimary = primarySet.has(cid) || links.length === 0;
+      resolvedPerCourse.set(cid, { existing, sectionName, joinCode, wantsPrimary });
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -134,11 +210,8 @@ export class UsersService {
       }
 
       for (const cid of courseIds) {
-        const links = await tx.courseInstructor.findMany({ where: { courseId: cid } });
-        const existing = links.find((ci) => ci.instructorId === userId);
-        const wantsPrimary = primarySet.has(cid) || links.length === 0;
-
-        if (wantsPrimary) {
+        const plan = resolvedPerCourse.get(cid)!;
+        if (plan.wantsPrimary) {
           await tx.courseInstructor.updateMany({
             where: { courseId: cid },
             data: { isPrimary: false },
@@ -146,14 +219,23 @@ export class UsersService {
           await tx.course.update({ where: { id: cid }, data: { instructorId: userId } });
         }
 
-        if (!existing) {
+        if (!plan.existing) {
           await tx.courseInstructor.create({
-            data: { courseId: cid, instructorId: userId, isPrimary: wantsPrimary },
+            data: {
+              courseId: cid,
+              instructorId: userId,
+              sectionName: plan.sectionName,
+              joinCode: plan.joinCode!,
+              isPrimary: plan.wantsPrimary,
+            },
           });
-        } else if (wantsPrimary) {
+        } else {
           await tx.courseInstructor.update({
-            where: { id: existing.id },
-            data: { isPrimary: true },
+            where: { id: plan.existing.id },
+            data: {
+              sectionName: plan.sectionName,
+              ...(plan.wantsPrimary ? { isPrimary: true } : {}),
+            },
           });
         }
       }
@@ -171,6 +253,9 @@ export class UsersService {
         course_id: ci.course.id,
         course_code: ci.course.courseCode,
         title: ci.course.title,
+        section_id: ci.id,
+        section_name: ci.sectionName,
+        join_code: ci.joinCode,
         is_primary: ci.isPrimary,
       })),
     };

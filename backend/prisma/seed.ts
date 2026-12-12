@@ -149,15 +149,27 @@ async function main() {
     },
   });
 
-  await prisma.courseInstructor.upsert({
+  const ite18SecA = await prisma.courseInstructor.upsert({
     where: { courseId_instructorId: { courseId: ite18.id, instructorId: ramon.id } },
-    update: { isPrimary: true },
-    create: { courseId: ite18.id, instructorId: ramon.id, isPrimary: true },
+    update: { isPrimary: true, sectionName: 'Section A', joinCode: 'ITE18A' },
+    create: {
+      courseId: ite18.id,
+      instructorId: ramon.id,
+      sectionName: 'Section A',
+      joinCode: 'ITE18A',
+      isPrimary: true,
+    },
   });
-  await prisma.courseInstructor.upsert({
+  const ite18SecB = await prisma.courseInstructor.upsert({
     where: { courseId_instructorId: { courseId: ite18.id, instructorId: maria.id } },
-    update: {},
-    create: { courseId: ite18.id, instructorId: maria.id, isPrimary: false },
+    update: { sectionName: 'Section B', joinCode: 'ITE18B' },
+    create: {
+      courseId: ite18.id,
+      instructorId: maria.id,
+      sectionName: 'Section B',
+      joinCode: 'ITE18B',
+      isPrimary: false,
+    },
   });
 
   const it108 = await prisma.course.upsert({
@@ -178,10 +190,16 @@ async function main() {
     },
   });
 
-  await prisma.courseInstructor.upsert({
+  const it108SecA = await prisma.courseInstructor.upsert({
     where: { courseId_instructorId: { courseId: it108.id, instructorId: maria.id } },
-    update: { isPrimary: true },
-    create: { courseId: it108.id, instructorId: maria.id, isPrimary: true },
+    update: { isPrimary: true, sectionName: 'Section A', joinCode: 'IT108A' },
+    create: {
+      courseId: it108.id,
+      instructorId: maria.id,
+      sectionName: 'Section A',
+      joinCode: 'IT108A',
+      isPrimary: true,
+    },
   });
 
   const it108Outcomes = [
@@ -317,18 +335,37 @@ async function main() {
   }
 
   for (const stu of [jane, mark]) {
-    for (const c of [ite18, it108]) {
-      await prisma.enrollment.upsert({
-        where: { studentId_courseId: { studentId: stu.id, courseId: c.id } },
-        update: { enrollmentStatus: 'APPROVED' },
-        create: {
-          studentId: stu.id,
-          courseId: c.id,
-          facultyInChargeId: c.id === it108.id ? maria.id : ramon.id,
-          enrollmentStatus: 'APPROVED',
-        },
-      });
-    }
+    const ite18Section = stu.id === jane.id ? ite18SecA : ite18SecB;
+    await prisma.enrollment.upsert({
+      where: { studentId_courseId: { studentId: stu.id, courseId: ite18.id } },
+      update: {
+        enrollmentStatus: 'APPROVED',
+        sectionId: ite18Section.id,
+        facultyInChargeId: ite18Section.instructorId,
+      },
+      create: {
+        studentId: stu.id,
+        courseId: ite18.id,
+        sectionId: ite18Section.id,
+        facultyInChargeId: ite18Section.instructorId,
+        enrollmentStatus: 'APPROVED',
+      },
+    });
+    await prisma.enrollment.upsert({
+      where: { studentId_courseId: { studentId: stu.id, courseId: it108.id } },
+      update: {
+        enrollmentStatus: 'APPROVED',
+        sectionId: it108SecA.id,
+        facultyInChargeId: it108SecA.instructorId,
+      },
+      create: {
+        studentId: stu.id,
+        courseId: it108.id,
+        sectionId: it108SecA.id,
+        facultyInChargeId: it108SecA.instructorId,
+        enrollmentStatus: 'APPROVED',
+      },
+    });
   }
 
   console.log(

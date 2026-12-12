@@ -1,5 +1,12 @@
 import { defineEventHandler, readBody } from 'h3'
-import { getDb, hashPassword, nextId, formatUser } from '~/server/utils/db'
+import {
+  getDb,
+  hashPassword,
+  nextId,
+  formatUser,
+  generateUniqueSectionJoinCode,
+  nextAvailableSectionName,
+} from '~/server/utils/db'
 import { requireAuth, badRequest, conflict } from '~/server/utils/auth'
 import type { Role } from '~/types'
 
@@ -82,10 +89,38 @@ export default defineEventHandler(async (event) => {
   })
 
   if (role === 'INSTRUCTOR' && courseIds.length > 0) {
+    const sectionNamesMap = new Map<number, string>()
+    if (body?.section_names && typeof body.section_names === 'object') {
+      for (const [k, v] of Object.entries(body.section_names)) {
+        const val = String(v || '').trim()
+        if (val) sectionNamesMap.set(Number(k), val)
+      }
+    }
+    if (Array.isArray(body?.assignments)) {
+      for (const a of body.assignments) {
+        const cid = Number(a.course_id)
+        const val = String(a.section_name || '').trim()
+        if (cid > 0 && val) sectionNamesMap.set(cid, val)
+      }
+    }
+
+    for (const cid of courseIds) {
+      const existingNames = db.course_instructors
+        .filter((ci) => ci.course_id === cid)
+        .map((ci) => ci.section_name)
+      const requested = sectionNamesMap.get(cid)
+      if (requested && existingNames.some((n) => n.trim().toLowerCase() === requested.toLowerCase())) {
+        throw conflict(`Section "${requested}" is already assigned in course #${cid}.`)
+      }
+    }
+
     for (const cid of courseIds) {
       const course = db.courses.find((c) => c.id === cid)!
       const courseLinks = db.course_instructors.filter((ci) => ci.course_id === cid)
       const wantsPrimary = primarySet.has(cid) || courseLinks.length === 0
+      const sectionName =
+        sectionNamesMap.get(cid) ||
+        nextAvailableSectionName(courseLinks.map((ci) => ci.section_name))
 
       if (wantsPrimary) {
         courseLinks.forEach((ci) => {
@@ -99,6 +134,8 @@ export default defineEventHandler(async (event) => {
         id: nextId('course_instructors'),
         course_id: cid,
         instructor_id: userId,
+        section_name: sectionName,
+        join_code: generateUniqueSectionJoinCode(),
         is_primary: wantsPrimary,
         assigned_at: now,
       })
@@ -119,6 +156,9 @@ export default defineEventHandler(async (event) => {
         course_id: c.id,
         course_code: c.course_code,
         title: c.title,
+        section_id: link?.id,
+        section_name: link?.section_name,
+        join_code: link?.join_code ?? null,
         is_primary: link ? link.is_primary : c.instructor_id === userId,
       }
     })

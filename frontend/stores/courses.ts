@@ -134,6 +134,9 @@ export const useCoursesStore = defineStore('courses', () => {
     academic_term?: string
     instructor_id?: number
     instructor_ids?: number[]
+    section_name?: string
+    section_names?: Record<number, string>
+    assignments?: { instructor_id: number; section_name?: string; is_primary?: boolean }[]
   }) {
     const created = await request<Course>('/courses', { method: 'POST', body: payload })
     await fetchCourses()
@@ -148,6 +151,7 @@ export const useCoursesStore = defineStore('courses', () => {
       description?: string | null
       academic_term?: string
       regenerate_join_code?: boolean
+      section_id?: number
     }
   ) {
     const updated = await request<Course>(`/courses/${courseId}`, {
@@ -159,15 +163,31 @@ export const useCoursesStore = defineStore('courses', () => {
     return updated
   }
 
-  async function requestEnrollment(courseId: number, studentId?: number) {
+  async function requestEnrollment(courseId: number, studentId?: number, sectionId?: number) {
     const res = await request<Enrollment>('/enrollments', {
       method: 'POST',
-      body: { course_id: courseId, ...(studentId ? { student_id: studentId } : {}) },
+      body: {
+        course_id: courseId,
+        ...(studentId ? { student_id: studentId } : {}),
+        ...(sectionId ? { section_id: sectionId } : {}),
+      },
     })
     await fetchCourses()
     if (current.value?.id === courseId) {
       await fetchCourse(courseId)
     }
+    return res
+  }
+
+  async function assignEnrollmentSection(enrollmentId: number, sectionId: number) {
+    const res = await request<Enrollment>(`/enrollments/${enrollmentId}/section`, {
+      method: 'PATCH',
+      body: { section_id: sectionId },
+    })
+    if (current.value) {
+      await fetchCourse(current.value.id)
+    }
+    await fetchCourses()
     return res
   }
 
@@ -226,10 +246,19 @@ export const useCoursesStore = defineStore('courses', () => {
     return res
   }
 
-  async function assignInstructor(courseId: number, instructorId: number, isPrimary = false) {
+  async function assignInstructor(
+    courseId: number,
+    instructorId: number,
+    isPrimary = false,
+    sectionName?: string
+  ) {
     const res = await request(`/courses/${courseId}/instructors`, {
       method: 'POST',
-      body: { instructor_id: instructorId, is_primary: isPrimary },
+      body: {
+        instructor_id: instructorId,
+        is_primary: isPrimary,
+        ...(sectionName ? { section_name: sectionName } : {}),
+      },
     })
     await fetchCourses()
     if (current.value?.id === courseId) await fetchCourse(courseId)
@@ -247,7 +276,11 @@ export const useCoursesStore = defineStore('courses', () => {
 
   async function syncCourseInstructors(
     courseId: number,
-    payload: { instructor_ids: number[]; primary_instructor_id: number }
+    payload: {
+      instructor_ids: number[]
+      primary_instructor_id: number
+      assignments?: { instructor_id: number; section_name?: string; is_primary?: boolean }[]
+    }
   ) {
     const res = await request(`/courses/${courseId}/instructors`, {
       method: 'PUT',
@@ -260,7 +293,12 @@ export const useCoursesStore = defineStore('courses', () => {
 
   async function syncInstructorCourses(
     instructorId: number,
-    payload: { course_ids: number[]; primary_course_ids: number[] }
+    payload: {
+      course_ids: number[]
+      primary_course_ids: number[]
+      section_names?: Record<number, string>
+      assignments?: { course_id: number; section_name?: string; is_primary?: boolean }[]
+    }
   ) {
     const res = await request(`/users/${instructorId}/courses`, {
       method: 'PUT',
@@ -441,6 +479,7 @@ export const useCoursesStore = defineStore('courses', () => {
     createCourse,
     updateCourse,
     requestEnrollment,
+    assignEnrollmentSection,
     joinByCode,
     updateEnrollmentStatus,
     withdrawEnrollment,

@@ -13,6 +13,9 @@ export interface AssignedCourseSummary {
   course_id: number
   course_code: string
   title: string
+  section_id?: number
+  section_name?: string
+  join_code?: string | null
   is_primary: boolean
 }
 
@@ -57,10 +60,15 @@ export interface RefreshToken {
 }
 
 // Bridging entity: course_instructors (M:N COURSES <-> INSTRUCTORS)
+// Each row represents one Instructor's dedicated Section within a Course.
 export interface CourseInstructorItem {
   id: number
   course_id: number
   instructor_id: number
+  section_name: string
+  join_code?: string | null
+  enrolled_count?: number
+  pending_count?: number
   name: string
   email: string
   institutional_id: string | null
@@ -83,6 +91,8 @@ export interface Course {
   instructor_title?: string | null
   instructor_avatar?: string | null
   instructors?: CourseInstructorItem[]
+  sections?: CourseInstructorItem[]
+  my_section?: CourseInstructorItem | null
   created_at: string
   updated_at: string
   assignment_count?: number
@@ -93,6 +103,8 @@ export interface Course {
   co_attained_count?: number
   enrollment_status?: RosterStudentStatus
   enrollment_id?: number | null
+  section_id?: number | null
+  section_name?: string | null
   status_reason?: string | null
   final_grade?: number | null
   final_grade_status?: FinalGradeStatus | null
@@ -142,6 +154,8 @@ export interface Enrollment {
   id: number
   student_id: number
   course_id: number
+  section_id?: number | null
+  section_name?: string | null
   faculty_in_charge_id: number | null
   enrollment_status: EnrollmentStatus
   status_reason?: string | null
@@ -176,7 +190,11 @@ export interface CourseRosterStudent {
   status_note: string
   status_reason?: string | null
   enrolled_at: string | null
+  section_id?: number | null
+  section_name?: string | null
+  faculty_in_charge_id?: number | null
   faculty_in_charge_name: string | null
+  in_other_section?: boolean
   final_grade?: number | null
   final_grade_status?: FinalGradeStatus | null
   grade_remarks?: string | null
@@ -254,6 +272,8 @@ export interface Submission {
   assignment_co_code?: string
   course_id?: number
   course_code?: string
+  section_id?: number | null
+  section_name?: string | null
   attachments: SubmissionAttachment[]
   histories?: SubmissionHistory[]
 }
@@ -362,6 +382,9 @@ export interface StudentCOAttainment {
   course_code: string
   course_title: string
   enrollment_id?: number | null
+  section_id?: number | null
+  section_name?: string | null
+  instructor_name?: string | null
   student_id: number
   student_name: string
   overall_attainment_pct: number | null
@@ -383,6 +406,9 @@ export interface ClassCOAttainmentRow {
   student_name: string
   institutional_id: string | null
   program_or_title: string | null
+  section_id?: number | null
+  section_name?: string | null
+  instructor_name?: string | null
   outcomes: {
     co_id: number
     co_code: string

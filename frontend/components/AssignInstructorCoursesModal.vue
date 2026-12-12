@@ -15,30 +15,52 @@ const toast = useToast()
 const searchQuery = ref('')
 const selectedCourseIds = ref<number[]>([])
 const primaryCourseIds = ref<number[]>([])
+const sectionNames = ref<Record<number, string>>({})
+const sectionJoinCodes = ref<Record<number, string | null>>({})
 const loadingCourses = ref(false)
 const busy = ref(false)
 const errors = ref<string[]>([])
+
+function nextAutoSectionName(used: Iterable<string>): string {
+  const taken = new Set(Array.from(used, (s) => s.trim().toLowerCase()).filter(Boolean))
+  for (let i = 0; i < 26; i++) {
+    const candidate = `Section ${String.fromCharCode(65 + i)}`
+    if (!taken.has(candidate.toLowerCase())) return candidate
+  }
+  let n = 27
+  while (taken.has(`section ${n}`)) n++
+  return `Section ${n}`
+}
 
 function syncFromState() {
   if (!props.instructor) {
     selectedCourseIds.value = []
     primaryCourseIds.value = []
+    sectionNames.value = {}
+    sectionJoinCodes.value = {}
     return
   }
   const insId = props.instructor.id
   const selected: number[] = []
   const primaries: number[] = []
+  const namesMap: Record<number, string> = {}
+  const codesMap: Record<number, string | null> = {}
   for (const c of coursesStore.courses) {
-    const link = c.instructors?.find((i) => i.instructor_id === insId)
+    const links = c.sections || c.instructors || []
+    const link = links.find((i) => i.instructor_id === insId)
     if (link || c.instructor_id === insId) {
       selected.push(c.id)
       if (link ? link.is_primary : c.instructor_id === insId) {
         primaries.push(c.id)
       }
+      namesMap[c.id] = link?.section_name || 'Section A'
+      codesMap[c.id] = link?.join_code ?? null
     }
   }
   selectedCourseIds.value = selected
   primaryCourseIds.value = primaries
+  sectionNames.value = namesMap
+  sectionJoinCodes.value = codesMap
 }
 
 watch(
@@ -101,12 +123,23 @@ function toggleCourse(course: Course) {
   } else {
     errors.value = []
     selectedCourseIds.value = [...selectedCourseIds.value, course.id]
+    if (!sectionNames.value[course.id]?.trim()) {
+      const otherNames = (course.sections || course.instructors || [])
+        .filter((s) => s.instructor_id !== props.instructor?.id)
+        .map((s) => s.section_name)
+      sectionNames.value = {
+        ...sectionNames.value,
+        [course.id]: nextAutoSectionName(otherNames),
+      }
+    }
   }
 }
 
 function togglePrimaryRole(courseId: number) {
   if (!isCourseSelected(courseId)) {
-    selectedCourseIds.value = [...selectedCourseIds.value, courseId]
+    const course = coursesStore.courses.find((c) => c.id === courseId)
+    if (course) toggleCourse(course)
+    else selectedCourseIds.value = [...selectedCourseIds.value, courseId]
   }
   if (isPrimaryForCourse(courseId)) {
     primaryCourseIds.value = primaryCourseIds.value.filter((id) => id !== courseId)
@@ -117,15 +150,42 @@ function togglePrimaryRole(courseId: number) {
 
 async function handleSave() {
   if (!props.instructor) return
+  for (const cid of selectedCourseIds.value) {
+    const name = (sectionNames.value[cid] || '').trim()
+    if (!name) {
+      errors.value = ['Every selected course must have a Section Name (e.g. Section A).']
+      return
+    }
+    const course = coursesStore.courses.find((c) => c.id === cid)
+    const takenByOther = (course?.sections || course?.instructors || []).some(
+      (s) =>
+        s.instructor_id !== props.instructor?.id &&
+        s.section_name.trim().toLowerCase() === name.toLowerCase()
+    )
+    if (takenByOther) {
+      errors.value = [
+        `Section "${name}" is already assigned to another instructor in ${course?.course_code || 'that course'}.`,
+      ]
+      return
+    }
+  }
+
   errors.value = []
   busy.value = true
   try {
     await coursesStore.syncInstructorCourses(props.instructor.id, {
       course_ids: selectedCourseIds.value,
       primary_course_ids: primaryCourseIds.value,
+      section_names: selectedCourseIds.value.reduce(
+        (acc, cid) => {
+          acc[cid] = (sectionNames.value[cid] || 'Section A').trim()
+          return acc
+        },
+        {} as Record<number, string>
+      ),
     })
     toast.success(
-      `Updated course assignments for ${props.instructor.profile.first_name} ${props.instructor.profile.last_name}.`
+      `Updated section assignments for ${props.instructor.profile.first_name} ${props.instructor.profile.last_name}.`
     )
     emit('saved')
     emit('close')
@@ -214,6 +274,24 @@ async function handleSave() {
         </label>
 
         <div v-if="isCourseSelected(c.id)" class="course-role-ctl">
+          <div class="flex items-center gap-1.5">
+            <input
+              v-model="sectionNames[c.id]"
+              type="text"
+              class="form-input form-input-xs section-input"
+              :disabled="busy"
+              maxlength="40"
+              placeholder="Section A"
+              :aria-label="`Section name for ${c.course_code}`"
+            />
+            <span
+              v-if="sectionJoinCodes[c.id]"
+              class="badge badge-slate font-mono"
+              title="Section join code"
+            >
+              {{ sectionJoinCodes[c.id] }}
+            </span>
+          </div>
           <button
             type="button"
             class="btn btn-xs"
@@ -221,7 +299,7 @@ async function handleSave() {
             :disabled="busy"
             @click="togglePrimaryRole(c.id)"
           >
-            {{ isPrimaryForCourse(c.id) ? 'Primary Faculty-in-Charge' : 'Co-Instructor (Make Primary)' }}
+            {{ isPrimaryForCourse(c.id) ? 'Primary' : 'Make Primary' }}
           </button>
         </div>
       </div>
@@ -290,6 +368,17 @@ async function handleSave() {
   background: var(--bg-subtle);
   border: 1.5px solid var(--border-subtle);
   border-radius: var(--radius-md);
+}
+.course-role-ctl {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.section-input {
+  width: 110px;
+  padding: 0.25rem 0.45rem;
+  font-size: 0.78rem;
 }
 .course-row.is-selected {
   background: var(--brand-50);

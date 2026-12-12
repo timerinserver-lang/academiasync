@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { fullNameOf } from '../common/mappers';
+import { enrollmentMatchesInstructorSection } from '../common/section.util';
 
 @Injectable()
 export class EnrollmentsService {
@@ -21,6 +22,8 @@ export class EnrollmentsService {
       id: e.id,
       student_id: e.studentId,
       course_id: e.courseId,
+      section_id: e.sectionId ?? e.section?.id ?? null,
+      section_name: e.section?.sectionName ?? null,
       faculty_in_charge_id: e.facultyInChargeId,
       enrollment_status: e.enrollmentStatus,
       status_reason: e.statusReason ?? null,
@@ -48,9 +51,8 @@ export class EnrollmentsService {
       where.studentId = actor.sub;
     } else if (actor.role === 'INSTRUCTOR') {
       where.OR = [
-        { course: { instructorId: actor.sub } },
-        { course: { instructors: { some: { instructorId: actor.sub } } } },
-        { facultyInChargeId: actor.sub },
+        { section: { instructorId: actor.sub } },
+        { sectionId: null, facultyInChargeId: actor.sub },
       ];
     }
     const rows = await this.prisma.enrollment.findMany({
@@ -58,6 +60,7 @@ export class EnrollmentsService {
       include: {
         student: { include: { profile: true } },
         course: true,
+        section: true,
         facultyInCharge: { include: { profile: true } },
         gradedBy: { include: { profile: true } },
       },
@@ -67,30 +70,42 @@ export class EnrollmentsService {
   }
 
   async requestEnrollment(dto: any, actor: any) {
-    if (actor.role === 'ADMIN') {
-      throw new ForbiddenException(
-        'Administrators operate in governance and read-only audit mode; assigned instructors manage course enrollments.',
-      );
-    }
     const courseId = Number(dto.courseId || dto.course_id);
     const studentId =
       actor.role === 'STUDENT' ? actor.sub : Number(dto.studentId || dto.student_id);
+    const requestedSectionId =
+      dto.sectionId || dto.section_id ? Number(dto.sectionId || dto.section_id) : null;
     if (!courseId || !studentId) {
       throw new BadRequestException('course_id and student_id are required.');
     }
 
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
-      include: { instructors: true },
+      include: { instructors: { include: { instructor: { include: { profile: true } } } } },
     });
     if (!course) throw new NotFoundException('Course not found.');
-    const isAssigned =
-      course.instructorId === actor.sub ||
-      course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
-      throw new ForbiddenException(
-        'Only an assigned faculty-in-charge can enroll students in this course.',
-      );
+
+    let targetSection: any = null;
+    if (actor.role === 'INSTRUCTOR') {
+      targetSection = course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
+      if (!targetSection && course.instructorId !== actor.sub) {
+        throw new ForbiddenException(
+          'Only an assigned faculty-in-charge can enroll students in this course.',
+        );
+      }
+      if (requestedSectionId && targetSection && requestedSectionId !== targetSection.id) {
+        throw new ForbiddenException(
+          'Instructors can only enroll students into their own assigned section.',
+        );
+      }
+    } else if (requestedSectionId) {
+      targetSection = course.instructors.find((ci) => ci.id === requestedSectionId) || null;
+      if (!targetSection) {
+        throw new BadRequestException('Selected section does not belong to this course.');
+      }
+    } else {
+      targetSection =
+        course.instructors.find((ci) => ci.isPrimary) || course.instructors[0] || null;
     }
 
     const student = await this.prisma.user.findUnique({
@@ -103,8 +118,10 @@ export class EnrollmentsService {
 
     const existing = await this.prisma.enrollment.findUnique({
       where: { studentId_courseId: { studentId, courseId } },
+      include: { section: true, facultyInCharge: { include: { profile: true } } },
     });
 
+    const targetFacultyId = targetSection?.instructorId ?? course.instructorId;
     const nextStatus = actor.role === 'STUDENT' ? 'PENDING' : 'APPROVED';
     let saved: any;
     if (existing) {
@@ -117,20 +134,23 @@ export class EnrollmentsService {
           data: {
             enrollmentStatus: nextStatus,
             statusReason: null,
-            facultyInChargeId: course.instructorId,
+            sectionId: targetSection?.id ?? null,
+            facultyInChargeId: targetFacultyId,
             enrolledAt: new Date(),
           },
           include: {
             student: { include: { profile: true } },
             course: true,
+            section: true,
             facultyInCharge: { include: { profile: true } },
           },
         });
       } else {
+        const secLabel = existing.section?.sectionName ? ` (${existing.section.sectionName})` : '';
         throw new ConflictException(
           existing.enrollmentStatus === 'PENDING'
-            ? 'An enrollment request is already pending approval.'
-            : 'Student is already enrolled in this course.',
+            ? `An enrollment request${secLabel} is already pending approval.`
+            : `Student is already enrolled in ${course.courseCode}${secLabel}. A student can only belong to one section per course.`,
         );
       }
     } else {
@@ -138,28 +158,30 @@ export class EnrollmentsService {
         data: {
           studentId,
           courseId,
-          facultyInChargeId: course.instructorId,
+          sectionId: targetSection?.id ?? null,
+          facultyInChargeId: targetFacultyId,
           enrollmentStatus: nextStatus,
         },
         include: {
           student: { include: { profile: true } },
           course: true,
+          section: true,
           facultyInCharge: { include: { profile: true } },
         },
       });
     }
 
     if (actor.role === 'STUDENT') {
-      await this.notifications.create(course.instructorId, {
+      await this.notifications.create(targetFacultyId, {
         type: 'ENROLLMENT_REQUEST',
         title: `Enrollment request: ${fullNameOf(student)}`,
-        subtitle: `${course.courseCode} · Awaiting your approval`,
+        subtitle: `${course.courseCode}${targetSection ? ` · ${targetSection.sectionName}` : ''} · Awaiting your approval`,
         link: `/courses/${courseId}?tab=roster`,
       });
     } else {
       await this.notifications.create(studentId, {
         type: 'ENROLLMENT_APPROVED',
-        title: `Enrolled in ${course.courseCode}`,
+        title: `Assigned to ${course.courseCode}${targetSection ? ` (${targetSection.sectionName})` : ''}`,
         subtitle: `${course.title} — You now have full access to course materials.`,
         link: `/courses/${courseId}`,
       });
@@ -174,10 +196,31 @@ export class EnrollmentsService {
       throw new BadRequestException('Please enter a valid course join code.');
     }
 
-    const course = await this.prisma.course.findUnique({ where: { joinCode: code } });
+    const matchedSection = await this.prisma.courseInstructor.findUnique({
+      where: { joinCode: code },
+      include: {
+        course: true,
+        instructor: { include: { profile: true } },
+      },
+    });
+
+    let course: any = matchedSection?.course ?? null;
+    let targetSection: any = matchedSection ?? null;
+
     if (!course) {
-      throw new NotFoundException(`No course matches join code "${code}".`);
+      const foundCourse = await this.prisma.course.findUnique({
+        where: { joinCode: code },
+        include: { instructors: { include: { instructor: { include: { profile: true } } } } },
+      });
+      if (!foundCourse) {
+        throw new NotFoundException(`No course or section matches join code "${code}".`);
+      }
+      course = foundCourse;
+      targetSection =
+        foundCourse.instructors.find((ci) => ci.isPrimary) || foundCourse.instructors[0] || null;
     }
+
+    const targetFacultyId = targetSection?.instructorId ?? course.instructorId;
 
     const student = await this.prisma.user.findUnique({
       where: { id: actor.sub },
@@ -186,12 +229,16 @@ export class EnrollmentsService {
 
     const existing = await this.prisma.enrollment.findUnique({
       where: { studentId_courseId: { studentId: actor.sub, courseId: course.id } },
+      include: { section: true },
     });
 
     let saved: any;
     if (existing) {
       if (existing.enrollmentStatus === 'APPROVED') {
-        throw new ConflictException(`You are already enrolled in ${course.courseCode}.`);
+        const curSec = existing.section?.sectionName ? ` (${existing.section.sectionName})` : '';
+        throw new ConflictException(
+          `You are already enrolled in ${course.courseCode}${curSec}. A student can only join one section per course.`,
+        );
       }
       if (existing.finalGradeStatus) {
         throw new ConflictException('Enrollment status cannot be changed after a final grade is recorded.');
@@ -200,13 +247,17 @@ export class EnrollmentsService {
         where: { id: existing.id },
         data: {
           enrollmentStatus: 'APPROVED',
-          statusReason: 'Joined via course join code.',
-          facultyInChargeId: course.instructorId,
+          statusReason: targetSection
+            ? `Joined ${targetSection.sectionName} via section join code.`
+            : 'Joined via course join code.',
+          sectionId: targetSection?.id ?? null,
+          facultyInChargeId: targetFacultyId,
           enrolledAt: new Date(),
         },
         include: {
           student: { include: { profile: true } },
           course: true,
+          section: true,
           facultyInCharge: { include: { profile: true } },
         },
       });
@@ -215,22 +266,26 @@ export class EnrollmentsService {
         data: {
           studentId: actor.sub,
           courseId: course.id,
-          facultyInChargeId: course.instructorId,
+          sectionId: targetSection?.id ?? null,
+          facultyInChargeId: targetFacultyId,
           enrollmentStatus: 'APPROVED',
-          statusReason: 'Joined via course join code.',
+          statusReason: targetSection
+            ? `Joined ${targetSection.sectionName} via section join code.`
+            : 'Joined via course join code.',
         },
         include: {
           student: { include: { profile: true } },
           course: true,
+          section: true,
           facultyInCharge: { include: { profile: true } },
         },
       });
     }
 
-    await this.notifications.create(course.instructorId, {
+    await this.notifications.create(targetFacultyId, {
       type: 'ENROLLMENT_JOIN_CODE',
-      title: `${fullNameOf(student)} joined ${course.courseCode}`,
-      subtitle: 'Enrolled directly using course join code.',
+      title: `${fullNameOf(student)} joined ${course.courseCode}${targetSection ? ` (${targetSection.sectionName})` : ''}`,
+      subtitle: 'Enrolled directly using section join code.',
       link: `/courses/${course.id}?tab=roster`,
     });
 
@@ -240,15 +295,18 @@ export class EnrollmentsService {
   async updateStatus(id: number, dto: any, actor: any) {
     const enr = await this.prisma.enrollment.findUnique({
       where: { id },
-      include: { course: { include: { instructors: true } } },
+      include: { course: { include: { instructors: true } }, section: true },
     });
     if (!enr) throw new NotFoundException('Enrollment record not found.');
-    const isAssigned =
-      enr.course.instructorId === actor.sub ||
-      enr.course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
+    const mySection = enr.course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
+    const isAssignedToCourse =
+      enr.course.instructorId === actor.sub || Boolean(mySection);
+    const matchesSection =
+      enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection?.id) ||
+      (!enr.sectionId && !enr.facultyInChargeId && enr.course.instructorId === actor.sub);
+    if (actor.role !== 'INSTRUCTOR' || !isAssignedToCourse || !matchesSection) {
       throw new ForbiddenException(
-        'Only an assigned faculty-in-charge can update course enrollment statuses.',
+        'Only the faculty-in-charge of this student’s section can update this enrollment status.',
       );
     }
     if (enr.finalGradeStatus) {
@@ -273,11 +331,13 @@ export class EnrollmentsService {
       data: {
         enrollmentStatus: nextStatus as any,
         statusReason,
+        sectionId: enr.sectionId ?? mySection?.id ?? null,
         facultyInChargeId: actor.sub,
       },
       include: {
         student: { include: { profile: true } },
         course: true,
+        section: true,
         facultyInCharge: { include: { profile: true } },
       },
     });
@@ -292,10 +352,63 @@ export class EnrollmentsService {
     return this.mapEnrollment(updated);
   }
 
+  async assignSection(id: number, dto: any, _actor: any) {
+    const enr = await this.prisma.enrollment.findUnique({
+      where: { id },
+      include: {
+        course: { include: { instructors: { include: { instructor: { include: { profile: true } } } } } },
+        section: true,
+        student: { include: { profile: true } },
+      },
+    });
+    if (!enr) throw new NotFoundException('Enrollment record not found.');
+    if (enr.finalGradeStatus) {
+      throw new ConflictException('Cannot reassign section after a final course grade is recorded.');
+    }
+
+    const sectionId = Number(dto.section_id ?? dto.sectionId);
+    if (!sectionId) throw new BadRequestException('section_id is required.');
+    const targetSection = enr.course.instructors.find((ci) => ci.id === sectionId);
+    if (!targetSection) {
+      throw new BadRequestException('Target section does not belong to this course.');
+    }
+
+    const updated = await this.prisma.enrollment.update({
+      where: { id },
+      data: {
+        sectionId: targetSection.id,
+        facultyInChargeId: targetSection.instructorId,
+      },
+      include: {
+        student: { include: { profile: true } },
+        course: true,
+        section: true,
+        facultyInCharge: { include: { profile: true } },
+        gradedBy: { include: { profile: true } },
+      },
+    });
+
+    const instructorName = fullNameOf(targetSection.instructor);
+    await this.notifications.create(enr.studentId, {
+      type: 'SECTION_ASSIGNED',
+      title: `${enr.course.courseCode}: Assigned to ${targetSection.sectionName}`,
+      subtitle: `Faculty-in-charge: ${instructorName}`,
+      link: `/courses/${enr.courseId}`,
+    });
+    await this.notifications.create(targetSection.instructorId, {
+      type: 'SECTION_STUDENT_ASSIGNED',
+      title: `${fullNameOf(enr.student)} assigned to ${targetSection.sectionName}`,
+      subtitle: `${enr.course.courseCode} · Assigned by Administrator`,
+      link: `/courses/${enr.courseId}?tab=roster`,
+    });
+
+    return this.mapEnrollment(updated);
+  }
+
   async withdraw(id: number, dto: any, actor: any) {
     const enr = await this.prisma.enrollment.findUnique({
       where: { id },
-      include: { course: true, student: { include: { profile: true } } },
+      include: { course: true, section: true, student: { include: { profile: true } } },
     });
     if (!enr) throw new NotFoundException('Enrollment record not found.');
     if (enr.studentId !== actor.sub) {
@@ -318,13 +431,14 @@ export class EnrollmentsService {
       include: {
         student: { include: { profile: true } },
         course: true,
+        section: true,
         facultyInCharge: { include: { profile: true } },
       },
     });
 
-    await this.notifications.create(enr.course.instructorId, {
+    await this.notifications.create(enr.facultyInChargeId || enr.course.instructorId, {
       type: 'ENROLLMENT_WITHDRAWN',
-      title: `${fullNameOf(enr.student)} withdrew from ${enr.course.courseCode}`,
+      title: `${fullNameOf(enr.student)} withdrew from ${enr.course.courseCode}${enr.section ? ` (${enr.section.sectionName})` : ''}`,
       subtitle: reason,
       link: `/courses/${enr.courseId}?tab=roster`,
     });
@@ -335,15 +449,18 @@ export class EnrollmentsService {
   async recordFinalGrade(id: number, dto: any, actor: any) {
     const enr = await this.prisma.enrollment.findUnique({
       where: { id },
-      include: { course: { include: { instructors: true } } },
+      include: { course: { include: { instructors: true } }, section: true },
     });
     if (!enr) throw new NotFoundException('Enrollment record not found.');
+    const mySection = enr.course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
     const isAssigned =
-      enr.course.instructorId === actor.sub ||
-      enr.course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
+      enr.course.instructorId === actor.sub || Boolean(mySection);
+    const matchesSection =
+      enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection?.id) ||
+      (!enr.sectionId && !enr.facultyInChargeId && enr.course.instructorId === actor.sub);
+    if (actor.role !== 'INSTRUCTOR' || !isAssigned || !matchesSection) {
       throw new ForbiddenException(
-        'Only an assigned course instructor can record a final grade.',
+        'Only the faculty-in-charge of this student’s section can record a final grade.',
       );
     }
     if (enr.enrollmentStatus !== 'APPROVED') {
@@ -380,6 +497,7 @@ export class EnrollmentsService {
       include: {
         student: { include: { profile: true } },
         course: true,
+        section: true,
         facultyInCharge: { include: { profile: true } },
         gradedBy: { include: { profile: true } },
       },

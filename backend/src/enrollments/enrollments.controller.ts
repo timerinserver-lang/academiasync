@@ -49,6 +49,16 @@ export class EnrollmentsController {
     return this.service.updateStatus(id, dto, actor);
   }
 
+  @Patch(':id/section')
+  @Roles('ADMIN')
+  assignSection(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: any,
+    @CurrentUser() actor: any,
+  ) {
+    return this.service.assignSection(id, dto, actor);
+  }
+
   @Patch(':id/withdraw')
   @Roles('STUDENT')
   withdraw(

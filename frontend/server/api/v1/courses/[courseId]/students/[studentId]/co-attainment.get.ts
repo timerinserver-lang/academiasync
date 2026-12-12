@@ -1,5 +1,11 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 import {
   computeCsuGradingSummary,
@@ -32,6 +38,21 @@ export default defineEventHandler((event): StudentCOAttainment => {
   }
 
   const enr = db.enrollments.find((e) => e.course_id === courseId && e.student_id === studentId) || null
+  if (user.role === 'INSTRUCTOR') {
+    const mySection = getCourseSectionForInstructor(courseId, user.id)
+    if (enr && !enrollmentMatchesInstructorSection(enr, user.id, mySection?.id)) {
+      throw forbidden(
+        'Students assigned to another section are managed by that section’s faculty-in-charge.'
+      )
+    }
+  }
+  const enrSection = enr
+    ? enr.section_id
+      ? db.course_instructors.find((ci) => ci.id === enr.section_id) || null
+      : db.course_instructors.find(
+          (ci) => ci.course_id === courseId && ci.instructor_id === enr.faculty_in_charge_id
+        ) || null
+    : null
   const outcomes = db.course_outcomes.filter((co) => co.course_id === courseId)
 
   let graded_tasks_count = 0
@@ -116,6 +137,9 @@ export default defineEventHandler((event): StudentCOAttainment => {
     course_code: course.course_code,
     course_title: course.title,
     enrollment_id: enr?.id ?? null,
+    section_id: enrSection?.id ?? enr?.section_id ?? null,
+    section_name: enrSection?.section_name ?? null,
+    instructor_name: enr?.faculty_in_charge_id ? getUserFullName(enr.faculty_in_charge_id) : null,
     student_id: studentId,
     student_name: getUserFullName(studentId),
     overall_attainment_pct: csu_grading.weighted_average_pct,

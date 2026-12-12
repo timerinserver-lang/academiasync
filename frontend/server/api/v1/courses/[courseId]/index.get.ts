@@ -1,5 +1,10 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName, getCourseInstructors } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  getCourseInstructors,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
 import { requireAuth, notFound } from '~/server/utils/auth'
 import type { CourseRosterStudent, RosterStudentStatus } from '~/types'
 
@@ -15,6 +20,20 @@ export default defineEventHandler((event) => {
   const enrollments = db.enrollments.filter((e) => e.course_id === courseId)
   const myEnrollment =
     user.role === 'STUDENT' ? enrollments.find((e) => e.student_id === user.id) : undefined
+
+  const sections = getCourseInstructors(course.id, user.role)
+  const myInstructorSection =
+    user.role === 'INSTRUCTOR'
+      ? sections.find((s) => s.instructor_id === user.id) || null
+      : null
+  const myStudentSection =
+    user.role === 'STUDENT' && myEnrollment
+      ? sections.find(
+          (s) =>
+            s.id === myEnrollment.section_id ||
+            s.instructor_id === myEnrollment.faculty_in_charge_id
+        ) || null
+      : null
   const isApprovedStudent =
     user.role !== 'STUDENT' || myEnrollment?.enrollment_status === 'APPROVED'
 
@@ -56,6 +75,15 @@ export default defineEventHandler((event) => {
           const mod = a.module_id ? db.course_modules.find((m) => m.id === a.module_id) : null
           const rubrics = db.assignment_rubrics.filter((r) => r.assignment_id === a.id)
           const subs = db.submissions.filter((s) => s.assignment_id === a.id)
+          const visibleSubs =
+            user.role === 'INSTRUCTOR' && myInstructorSection
+              ? subs.filter((s) => {
+                  const stuEnr = enrollments.find((e) => e.student_id === s.student_id)
+                  return stuEnr
+                    ? enrollmentMatchesInstructorSection(stuEnr, user.id, myInstructorSection.id)
+                    : false
+                })
+              : subs
           const mySub =
             user.role === 'STUDENT' ? subs.find((s) => s.student_id === user.id) || null : null
           return {
@@ -76,8 +104,8 @@ export default defineEventHandler((event) => {
                   attachments: db.submission_attachments.filter((att) => att.submission_id === mySub.id),
                 }
               : null,
-            submission_count: subs.length,
-            ungraded_count: subs.filter((s) => s.submission_status !== 'GRADED').length,
+            submission_count: visibleSubs.length,
+            ungraded_count: visibleSubs.filter((s) => s.submission_status !== 'GRADED').length,
           }
         })
     : []
@@ -114,6 +142,17 @@ export default defineEventHandler((event) => {
         }
       }
 
+      const enrSection = enr
+        ? sections.find(
+            (s) => s.id === enr.section_id || s.instructor_id === enr.faculty_in_charge_id
+          ) || null
+        : null
+      const inOtherSection =
+        user.role === 'INSTRUCTOR' &&
+        Boolean(enr) &&
+        ['APPROVED', 'PENDING'].includes(enr!.enrollment_status) &&
+        !enrollmentMatchesInstructorSection(enr!, user.id, myInstructorSection?.id)
+
       return {
         student_id: stu.id,
         first_name: profile?.first_name || 'Student',
@@ -123,6 +162,9 @@ export default defineEventHandler((event) => {
         department: profile?.department || null,
         program_or_title: profile?.program_or_title || null,
         enrollment_id: enr?.id ?? null,
+        section_id: enrSection?.id ?? enr?.section_id ?? null,
+        section_name: enrSection?.section_name ?? null,
+        faculty_in_charge_id: enr?.faculty_in_charge_id ?? enrSection?.instructor_id ?? null,
         status,
         status_label,
         status_note,
@@ -130,7 +172,8 @@ export default defineEventHandler((event) => {
         enrolled_at: enr?.enrolled_at ?? null,
         faculty_in_charge_name: enr?.faculty_in_charge_id
           ? getUserFullName(enr.faculty_in_charge_id)
-          : null,
+          : enrSection?.name ?? null,
+        in_other_section: inOtherSection,
         final_grade: enr?.final_grade ?? null,
         final_grade_status: enr?.final_grade_status ?? null,
         grade_remarks: enr?.grade_remarks ?? null,
@@ -139,20 +182,45 @@ export default defineEventHandler((event) => {
     })
   }
 
+  const relevantEnrollments =
+    user.role === 'INSTRUCTOR' && myInstructorSection
+      ? enrollments.filter((e) =>
+          enrollmentMatchesInstructorSection(e, user.id, myInstructorSection.id)
+        )
+      : enrollments
+  const displayInstructor =
+    myStudentSection ||
+    (myEnrollment?.faculty_in_charge_id
+      ? {
+          instructor_id: myEnrollment.faculty_in_charge_id,
+          name: getUserFullName(myEnrollment.faculty_in_charge_id),
+          title:
+            db.profiles.find((p) => p.user_id === myEnrollment.faculty_in_charge_id)
+              ?.program_or_title || null,
+          avatar_url:
+            db.profiles.find((p) => p.user_id === myEnrollment.faculty_in_charge_id)
+              ?.avatar_url || null,
+        }
+      : null)
+
   return {
     id: course.id,
     course_code: course.course_code,
     title: course.title,
     description: course.description,
     academic_term: course.academic_term,
-    ...(user.role !== 'STUDENT' ? { join_code: course.join_code } : {}),
-    instructor_id: course.instructor_id,
+    ...(user.role !== 'STUDENT'
+      ? { join_code: myInstructorSection?.join_code ?? course.join_code }
+      : {}),
+    instructor_id: displayInstructor?.instructor_id ?? course.instructor_id,
     created_at: course.created_at,
     updated_at: course.updated_at,
-    instructor_name: getUserFullName(course.instructor_id),
-    instructor_title: instructorProfile?.program_or_title || null,
-    instructor_avatar: instructorProfile?.avatar_url || null,
-    instructors: getCourseInstructors(course.id),
+    instructor_name: displayInstructor?.name ?? getUserFullName(course.instructor_id),
+    instructor_title: displayInstructor?.title ?? (instructorProfile?.program_or_title || null),
+    instructor_avatar: displayInstructor?.avatar_url ?? (instructorProfile?.avatar_url || null),
+    instructors: sections,
+    sections,
+    my_section: user.role === 'INSTRUCTOR' ? myInstructorSection : myStudentSection,
     enrollment_status:
       user.role === 'STUDENT'
         ? myEnrollment
@@ -160,13 +228,15 @@ export default defineEventHandler((event) => {
           : 'UNENROLLED'
         : undefined,
     enrollment_id: myEnrollment?.id ?? null,
+    section_id: myStudentSection?.id ?? myEnrollment?.section_id ?? null,
+    section_name: myStudentSection?.section_name ?? null,
     status_reason: myEnrollment?.status_reason ?? null,
     final_grade: myEnrollment?.final_grade ?? null,
     final_grade_status: myEnrollment?.final_grade_status ?? null,
     grade_remarks: myEnrollment?.grade_remarks ?? null,
     graded_at: myEnrollment?.graded_at ?? null,
-    enrolled_count: enrollments.filter((e) => e.enrollment_status === 'APPROVED').length,
-    pending_enrollment_count: enrollments.filter((e) => e.enrollment_status === 'PENDING').length,
+    enrolled_count: relevantEnrollments.filter((e) => e.enrollment_status === 'APPROVED').length,
+    pending_enrollment_count: relevantEnrollments.filter((e) => e.enrollment_status === 'PENDING').length,
     modules,
     announcements,
     outcomes,

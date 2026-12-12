@@ -15,6 +15,11 @@ import {
   getDefaultCoDomain,
   getDefaultCoWeight,
 } from '../common/csu-grading.util';
+import {
+  enrollmentMatchesInstructorSection,
+  generateUniqueSectionJoinCode,
+  nextAvailableSectionName,
+} from '../common/section.util';
 
 const JOIN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -38,22 +43,31 @@ export class CoursesService {
     return `CRS${Date.now().toString(36).toUpperCase().slice(-5)}`;
   }
 
-  private mapBridgeInstructors(rows: any[] = []) {
+  private mapBridgeInstructors(rows: any[] = [], viewerRole?: string, enrollments: any[] = []) {
     return rows
       .slice()
       .sort((a, b) => (a.isPrimary === b.isPrimary ? a.id - b.id : a.isPrimary ? -1 : 1))
-      .map((ci) => ({
-        id: ci.id,
-        course_id: ci.courseId,
-        instructor_id: ci.instructorId,
-        name: fullNameOf(ci.instructor),
-        email: ci.instructor?.email || '',
-        institutional_id: ci.instructor?.profile?.institutionalId ?? null,
-        title: ci.instructor?.profile?.programOrTitle ?? null,
-        avatar_url: avatarForEmail(ci.instructor?.email),
-        is_primary: ci.isPrimary,
-        assigned_at: ci.assignedAt,
-      }));
+      .map((ci) => {
+        const matching = enrollments.filter((e) =>
+          enrollmentMatchesInstructorSection(e, ci.instructorId, ci.id),
+        );
+        return {
+          id: ci.id,
+          course_id: ci.courseId,
+          instructor_id: ci.instructorId,
+          section_name: ci.sectionName || 'Section A',
+          ...(viewerRole !== 'STUDENT' ? { join_code: ci.joinCode || null } : {}),
+          enrolled_count: matching.filter((e) => e.enrollmentStatus === 'APPROVED').length,
+          pending_count: matching.filter((e) => e.enrollmentStatus === 'PENDING').length,
+          name: fullNameOf(ci.instructor),
+          email: ci.instructor?.email || '',
+          institutional_id: ci.instructor?.profile?.institutionalId ?? null,
+          title: ci.instructor?.profile?.programOrTitle ?? null,
+          avatar_url: avatarForEmail(ci.instructor?.email),
+          is_primary: ci.isPrimary,
+          assigned_at: ci.assignedAt,
+        };
+      });
   }
 
   private async ensureCourseInstructor(courseId: number, actor: any) {
@@ -199,9 +213,13 @@ export class CoursesService {
   async assignInstructor(courseId: number, dto: any) {
     const instructorId = Number(dto.instructor_id ?? dto.instructorId);
     const isPrimary = Boolean(dto.is_primary ?? dto.isPrimary ?? false);
+    const requestedSection = String(dto.section_name ?? dto.sectionName ?? '').trim();
     if (!instructorId) throw new BadRequestException('instructor_id is required.');
 
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { instructors: true, enrollments: true },
+    });
     if (!course) throw new NotFoundException('Course not found.');
 
     const instructor = await this.prisma.user.findUnique({ where: { id: instructorId } });
@@ -209,40 +227,67 @@ export class CoursesService {
       throw new BadRequestException('Target user must be an active INSTRUCTOR.');
     }
 
-    const existing = await this.prisma.courseInstructor.findUnique({
-      where: { courseId_instructorId: { courseId, instructorId } },
-    });
+    const existing = course.instructors.find((ci) => ci.instructorId === instructorId);
+    if (requestedSection) {
+      const dupName = course.instructors.find(
+        (ci) =>
+          ci.instructorId !== instructorId &&
+          ci.sectionName.trim().toLowerCase() === requestedSection.toLowerCase(),
+      );
+      if (dupName) {
+        throw new ConflictException(`Section "${requestedSection}" is already assigned in this course.`);
+      }
+    }
+
     if (existing) {
-      if (isPrimary) {
-        await this.prisma.courseInstructor.updateMany({ where: { courseId }, data: { isPrimary: false } });
-        await this.prisma.courseInstructor.update({ where: { id: existing.id }, data: { isPrimary: true } });
-        await this.prisma.course.update({ where: { id: courseId }, data: { instructorId } });
-      } else {
+      if (!isPrimary && !requestedSection) {
         throw new ConflictException('Instructor is already assigned to this course.');
       }
+      if (isPrimary) {
+        await this.prisma.courseInstructor.updateMany({ where: { courseId }, data: { isPrimary: false } });
+        await this.prisma.course.update({ where: { id: courseId }, data: { instructorId } });
+      }
+      await this.prisma.courseInstructor.update({
+        where: { id: existing.id },
+        data: {
+          ...(isPrimary ? { isPrimary: true } : {}),
+          ...(requestedSection ? { sectionName: requestedSection } : {}),
+        },
+      });
     } else {
+      const sectionName =
+        requestedSection || nextAvailableSectionName(course.instructors.map((ci) => ci.sectionName));
+      const joinCode = await generateUniqueSectionJoinCode(this.prisma);
       if (isPrimary) {
         await this.prisma.courseInstructor.updateMany({ where: { courseId }, data: { isPrimary: false } });
         await this.prisma.course.update({ where: { id: courseId }, data: { instructorId } });
       }
       await this.prisma.courseInstructor.create({
-        data: { courseId, instructorId, isPrimary },
+        data: { courseId, instructorId, sectionName, joinCode, isPrimary },
       });
     }
 
-    const rows = await this.prisma.courseInstructor.findMany({
-      where: { courseId },
-      include: { instructor: { include: { profile: true } } },
-    });
-    return { instructors: this.mapBridgeInstructors(rows) };
+    const [rows, enrollments] = await Promise.all([
+      this.prisma.courseInstructor.findMany({
+        where: { courseId },
+        include: { instructor: { include: { profile: true } } },
+      }),
+      this.prisma.enrollment.findMany({ where: { courseId }, include: { section: true } }),
+    ]);
+    const mapped = this.mapBridgeInstructors(rows, 'ADMIN', enrollments);
+    return { instructors: mapped, sections: mapped };
   }
 
   async syncInstructors(courseId: number, dto: any) {
-    const rawIds = Array.isArray(dto.instructor_ids)
-      ? dto.instructor_ids
-      : Array.isArray(dto.instructorIds)
-        ? dto.instructorIds
-        : [];
+    const rawAssignments = Array.isArray(dto.assignments) ? dto.assignments : [];
+    const rawIds =
+      rawAssignments.length > 0
+        ? rawAssignments.map((a: any) => Number(a.instructor_id ?? a.instructorId))
+        : Array.isArray(dto.instructor_ids)
+          ? dto.instructor_ids
+          : Array.isArray(dto.instructorIds)
+            ? dto.instructorIds
+            : [];
     const instructorIds: number[] = [
       ...new Set<number>(rawIds.map((id: any) => Number(id)).filter((id: number) => id > 0)),
     ];
@@ -250,7 +295,13 @@ export class CoursesService {
       throw new BadRequestException('At least one instructor_id must be selected for the course.');
     }
 
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: {
+        instructors: { include: { instructor: { include: { profile: true } } } },
+        enrollments: { include: { section: true } },
+      },
+    });
     if (!course) throw new NotFoundException('Course not found.');
 
     const instructors = await this.prisma.user.findMany({
@@ -260,47 +311,147 @@ export class CoursesService {
       throw new BadRequestException('Every assigned user must be an active INSTRUCTOR.');
     }
 
-    const requestedPrimary = Number(dto.primary_instructor_id ?? dto.primaryInstructorId ?? 0);
+    const targetSet = new Set<number>(instructorIds);
+    for (const existingRow of course.instructors) {
+      if (!targetSet.has(existingRow.instructorId)) {
+        const activeCount = course.enrollments.filter(
+          (e) =>
+            ['APPROVED', 'PENDING'].includes(e.enrollmentStatus) &&
+            enrollmentMatchesInstructorSection(e, existingRow.instructorId, existingRow.id),
+        ).length;
+        if (activeCount > 0) {
+          throw new ConflictException(
+            `Cannot remove ${fullNameOf(existingRow.instructor)} (${existingRow.sectionName}) while ${activeCount} active/pending student(s) are assigned to this section. Reassign those students first.`,
+          );
+        }
+      }
+    }
+
+    const primaryFromAssignments = rawAssignments.find(
+      (a: any) => a.is_primary || a.isPrimary,
+    );
+    const requestedPrimary = Number(
+      dto.primary_instructor_id ??
+        dto.primaryInstructorId ??
+        primaryFromAssignments?.instructor_id ??
+        primaryFromAssignments?.instructorId ??
+        0,
+    );
     const primaryId = instructorIds.includes(requestedPrimary)
       ? requestedPrimary
       : instructorIds[0];
 
+    const sectionNameByInstructor = new Map<number, string>();
+    for (const entry of rawAssignments) {
+      const iid = Number(entry.instructor_id ?? entry.instructorId);
+      const secName = String(entry.section_name ?? entry.sectionName ?? '').trim();
+      if (iid > 0 && secName) sectionNameByInstructor.set(iid, secName);
+    }
+
+    const existingByInstructor = new Map(course.instructors.map((ci) => [ci.instructorId, ci]));
+    const resolvedNames = new Map<number, string>();
+    const usedNames = new Set<string>();
+
+    for (const id of instructorIds) {
+      const explicitName = sectionNameByInstructor.get(id);
+      const existingName = existingByInstructor.get(id)?.sectionName;
+      const candidate = explicitName || existingName;
+      if (candidate) {
+        const key = candidate.toLowerCase();
+        if (usedNames.has(key)) {
+          throw new ConflictException(`Duplicate section name "${candidate}" within the same course.`);
+        }
+        usedNames.add(key);
+        resolvedNames.set(id, candidate);
+      }
+    }
+    for (const id of instructorIds) {
+      if (!resolvedNames.has(id)) {
+        const autoName = nextAvailableSectionName(usedNames);
+        usedNames.add(autoName.toLowerCase());
+        resolvedNames.set(id, autoName);
+      }
+    }
+
+    const newJoinCodes = new Map<number, string>();
+    for (const id of instructorIds) {
+      if (!existingByInstructor.has(id)) {
+        newJoinCodes.set(id, await generateUniqueSectionJoinCode(this.prisma));
+      }
+    }
+
     await this.prisma.$transaction(async (tx) => {
-      await tx.courseInstructor.deleteMany({ where: { courseId } });
-      await tx.courseInstructor.createMany({
-        data: instructorIds.map((id) => ({
-          courseId,
-          instructorId: id,
-          isPrimary: id === primaryId,
-        })),
+      await tx.courseInstructor.deleteMany({
+        where: { courseId, instructorId: { notIn: instructorIds } },
       });
+
+      for (const id of instructorIds) {
+        const existingRow = existingByInstructor.get(id);
+        const sectionName = resolvedNames.get(id)!;
+        const isPrimary = id === primaryId;
+        if (existingRow) {
+          await tx.courseInstructor.update({
+            where: { id: existingRow.id },
+            data: { sectionName, isPrimary },
+          });
+        } else {
+          await tx.courseInstructor.create({
+            data: {
+              courseId,
+              instructorId: id,
+              sectionName,
+              joinCode: newJoinCodes.get(id)!,
+              isPrimary,
+            },
+          });
+        }
+      }
+
       await tx.course.update({
         where: { id: courseId },
         data: { instructorId: primaryId },
       });
     });
 
-    const rows = await this.prisma.courseInstructor.findMany({
-      where: { courseId },
-      include: { instructor: { include: { profile: true } } },
-    });
+    const [rows, enrollments] = await Promise.all([
+      this.prisma.courseInstructor.findMany({
+        where: { courseId },
+        include: { instructor: { include: { profile: true } } },
+      }),
+      this.prisma.enrollment.findMany({ where: { courseId }, include: { section: true } }),
+    ]);
+    const mapped = this.mapBridgeInstructors(rows, 'ADMIN', enrollments);
     return {
       course_id: courseId,
       instructor_id: primaryId,
-      instructors: this.mapBridgeInstructors(rows),
+      instructors: mapped,
+      sections: mapped,
     };
   }
 
   async removeInstructor(courseId: number, instructorId: number) {
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
-      include: { instructors: true },
+      include: {
+        instructors: { include: { instructor: { include: { profile: true } } } },
+        enrollments: { include: { section: true } },
+      },
     });
     if (!course) throw new NotFoundException('Course not found.');
     const target = course.instructors.find((ci) => ci.instructorId === instructorId);
     if (!target) throw new NotFoundException('Instructor is not assigned to this course.');
     if (course.instructors.length <= 1) {
       throw new BadRequestException('A course must have at least one assigned instructor.');
+    }
+    const activeCount = course.enrollments.filter(
+      (e) =>
+        ['APPROVED', 'PENDING'].includes(e.enrollmentStatus) &&
+        enrollmentMatchesInstructorSection(e, target.instructorId, target.id),
+    ).length;
+    if (activeCount > 0) {
+      throw new ConflictException(
+        `Cannot remove ${fullNameOf(target.instructor)} (${target.sectionName}) while ${activeCount} active/pending student(s) are assigned to their section. Reassign students first.`,
+      );
     }
 
     await this.prisma.courseInstructor.delete({ where: { id: target.id } });
@@ -312,11 +463,15 @@ export class CoursesService {
       }
     }
 
-    const rows = await this.prisma.courseInstructor.findMany({
-      where: { courseId },
-      include: { instructor: { include: { profile: true } } },
-    });
-    return { instructors: this.mapBridgeInstructors(rows) };
+    const [rows, enrollments] = await Promise.all([
+      this.prisma.courseInstructor.findMany({
+        where: { courseId },
+        include: { instructor: { include: { profile: true } } },
+      }),
+      this.prisma.enrollment.findMany({ where: { courseId }, include: { section: true } }),
+    ]);
+    const mapped = this.mapBridgeInstructors(rows, 'ADMIN', enrollments);
+    return { instructors: mapped, sections: mapped };
   }
 
   async listCourses(actor: any) {
@@ -325,7 +480,11 @@ export class CoursesService {
         instructor: { include: { profile: true } },
         instructors: { include: { instructor: { include: { profile: true } } } },
         enrollments: {
-          include: actor.role === 'STUDENT' ? { interventions: true } : undefined,
+          include: {
+            section: true,
+            facultyInCharge: { include: { profile: true } },
+            ...(actor.role === 'STUDENT' ? { interventions: true } : {}),
+          },
         },
         outcomes: true,
         assignments: {
@@ -338,12 +497,23 @@ export class CoursesService {
     });
 
     return courses.map((c) => {
+      const sections = this.mapBridgeInstructors((c as any).instructors, actor.role, c.enrollments);
       const myEnr =
         actor.role === 'STUDENT'
           ? (c.enrollments as any[]).find((e) => e.studentId === actor.sub)
           : undefined;
       const enrollment_status =
         actor.role === 'STUDENT' ? (myEnr ? myEnr.enrollmentStatus : 'UNENROLLED') : undefined;
+      const myInstructorSection =
+        actor.role === 'INSTRUCTOR'
+          ? sections.find((s) => s.instructor_id === actor.sub) || null
+          : null;
+      const myStudentSection =
+        actor.role === 'STUDENT' && myEnr
+          ? sections.find(
+              (s) => s.id === myEnr.sectionId || s.instructor_id === myEnr.facultyInChargeId,
+            ) || null
+          : null;
 
       let co_attainment_pct: number | null = null;
       let co_attained_count = 0;
@@ -379,28 +549,52 @@ export class CoursesService {
           csu.weighted_average_pct !== null ? Math.round(csu.weighted_average_pct) : null;
       }
 
+      const relevantEnrollments =
+        actor.role === 'INSTRUCTOR' && myInstructorSection
+          ? c.enrollments.filter((e) =>
+              enrollmentMatchesInstructorSection(e as any, actor.sub, myInstructorSection.id),
+            )
+          : c.enrollments;
+
+      const displayInstructor =
+        myStudentSection ||
+        (myEnr?.facultyInCharge
+          ? {
+              instructor_id: myEnr.facultyInChargeId,
+              name: fullNameOf(myEnr.facultyInCharge),
+              title: myEnr.facultyInCharge?.profile?.programOrTitle ?? null,
+              avatar_url: avatarForEmail(myEnr.facultyInCharge?.email),
+            }
+          : null);
+
       return {
         id: c.id,
         course_code: c.courseCode,
         title: c.title,
         description: c.description,
         academic_term: c.academicTerm,
-        ...(actor.role !== 'STUDENT' ? { join_code: c.joinCode } : {}),
-        instructor_id: c.instructorId,
-        instructor_name: fullNameOf(c.instructor),
-        instructor_title: c.instructor?.profile?.programOrTitle ?? null,
-        instructor_avatar: avatarForEmail(c.instructor?.email),
-        instructors: this.mapBridgeInstructors((c as any).instructors),
+        ...(actor.role !== 'STUDENT'
+          ? { join_code: myInstructorSection?.join_code ?? c.joinCode }
+          : {}),
+        instructor_id: displayInstructor?.instructor_id ?? c.instructorId,
+        instructor_name: displayInstructor?.name ?? fullNameOf(c.instructor),
+        instructor_title: displayInstructor?.title ?? c.instructor?.profile?.programOrTitle ?? null,
+        instructor_avatar: displayInstructor?.avatar_url ?? avatarForEmail(c.instructor?.email),
+        instructors: sections,
+        sections,
+        my_section: actor.role === 'INSTRUCTOR' ? myInstructorSection : myStudentSection,
         created_at: c.createdAt,
         updated_at: c.updatedAt,
         assignment_count: c.assignments.length,
-        enrolled_count: c.enrollments.filter((e) => e.enrollmentStatus === 'APPROVED').length,
-        pending_enrollment_count: c.enrollments.filter((e) => e.enrollmentStatus === 'PENDING').length,
+        enrolled_count: relevantEnrollments.filter((e) => e.enrollmentStatus === 'APPROVED').length,
+        pending_enrollment_count: relevantEnrollments.filter((e) => e.enrollmentStatus === 'PENDING').length,
         co_count: c.outcomes.length,
         co_attainment_pct,
         co_attained_count,
         enrollment_status,
         enrollment_id: myEnr?.id ?? null,
+        section_id: myStudentSection?.id ?? myEnr?.sectionId ?? null,
+        section_name: myStudentSection?.section_name ?? myEnr?.section?.sectionName ?? null,
         status_reason: myEnr?.statusReason ?? null,
         final_grade: myEnr?.finalGrade ? Number(myEnr.finalGrade) : null,
         final_grade_status: myEnr?.finalGradeStatus ?? null,
@@ -432,11 +626,59 @@ export class CoursesService {
       throw new ConflictException(`Course code "${courseCode}" already exists.`);
     }
 
+    const rawAssignments = Array.isArray(dto.assignments) ? dto.assignments : [];
     const extraIds = Array.isArray(dto.instructorIds || dto.instructor_ids)
       ? (dto.instructorIds || dto.instructor_ids).map(Number).filter((id: number) => id > 0)
-      : [];
+      : rawAssignments.map((a: any) => Number(a.instructor_id ?? a.instructorId)).filter((id: number) => id > 0);
     const assignedIds: number[] = [...new Set<number>([instructorId, ...extraIds])];
+
+    const sectionNameById = new Map<number, string>();
+    const rawSectionNames = dto.section_names || dto.sectionNames;
+    if (rawSectionNames && typeof rawSectionNames === 'object') {
+      for (const [k, v] of Object.entries(rawSectionNames)) {
+        const val = String(v || '').trim();
+        if (val) sectionNameById.set(Number(k), val);
+      }
+    }
+    for (const a of rawAssignments) {
+      const iid = Number(a.instructor_id ?? a.instructorId);
+      const val = String(a.section_name ?? a.sectionName ?? '').trim();
+      if (iid > 0 && val) sectionNameById.set(iid, val);
+    }
+    const primarySectionName = String(dto.section_name ?? dto.sectionName ?? '').trim();
+    if (primarySectionName && !sectionNameById.has(instructorId)) {
+      sectionNameById.set(instructorId, primarySectionName);
+    }
+
+    const usedNames = new Set<string>();
+    const resolvedSectionNames = new Map<number, string>();
+    for (const id of assignedIds) {
+      const explicit = sectionNameById.get(id);
+      if (explicit) {
+        if (usedNames.has(explicit.toLowerCase())) {
+          throw new BadRequestException(`Duplicate section name "${explicit}" in course.`);
+        }
+        usedNames.add(explicit.toLowerCase());
+        resolvedSectionNames.set(id, explicit);
+      }
+    }
+    for (const id of assignedIds) {
+      if (!resolvedSectionNames.has(id)) {
+        const autoName = nextAvailableSectionName(usedNames);
+        usedNames.add(autoName.toLowerCase());
+        resolvedSectionNames.set(id, autoName);
+      }
+    }
+
     const joinCode = await this.generateUniqueJoinCode();
+    const sectionJoinCodes = new Map<number, string>();
+    for (const id of assignedIds) {
+      let code = await generateUniqueSectionJoinCode(this.prisma);
+      while (code === joinCode || Array.from(sectionJoinCodes.values()).includes(code)) {
+        code = await generateUniqueSectionJoinCode(this.prisma);
+      }
+      sectionJoinCodes.set(id, code);
+    }
 
     const c = await this.prisma.course.create({
       data: {
@@ -449,6 +691,8 @@ export class CoursesService {
         instructors: {
           create: assignedIds.map((id) => ({
             instructorId: id,
+            sectionName: resolvedSectionNames.get(id)!,
+            joinCode: sectionJoinCodes.get(id)!,
             isPrimary: id === instructorId,
           })),
         },
@@ -458,6 +702,7 @@ export class CoursesService {
         instructors: { include: { instructor: { include: { profile: true } } } },
       },
     });
+    const sections = this.mapBridgeInstructors((c as any).instructors, actor.role, []);
 
     return {
       id: c.id,
@@ -465,12 +710,13 @@ export class CoursesService {
       title: c.title,
       description: c.description,
       academic_term: c.academicTerm,
-      join_code: c.joinCode,
+      join_code: sections.find((s) => s.instructor_id === actor.sub)?.join_code ?? c.joinCode,
       instructor_id: c.instructorId,
       instructor_name: fullNameOf(c.instructor),
       instructor_title: c.instructor?.profile?.programOrTitle ?? null,
       instructor_avatar: avatarForEmail(c.instructor?.email),
-      instructors: this.mapBridgeInstructors((c as any).instructors),
+      instructors: sections,
+      sections,
       created_at: c.createdAt,
       updated_at: c.updatedAt,
       assignment_count: 0,
@@ -522,8 +768,32 @@ export class CoursesService {
     if (dto.description !== undefined) {
       data.description = dto.description ? String(dto.description).trim() : null;
     }
+
     if (dto.regenerate_join_code || dto.regenerateJoinCode) {
-      data.joinCode = await this.generateUniqueJoinCode();
+      if (actor.role === 'INSTRUCTOR') {
+        const myRow = course.instructors.find((ci) => ci.instructorId === actor.sub);
+        if (myRow) {
+          const nextCode = await generateUniqueSectionJoinCode(this.prisma);
+          await this.prisma.courseInstructor.update({
+            where: { id: myRow.id },
+            data: { joinCode: nextCode },
+          });
+        } else {
+          data.joinCode = await this.generateUniqueJoinCode();
+        }
+      } else {
+        const targetSecId = Number(dto.section_id ?? dto.sectionId ?? 0);
+        if (targetSecId) {
+          const secRow = course.instructors.find((ci) => ci.id === targetSecId);
+          if (!secRow) throw new NotFoundException('Target section not found in this course.');
+          await this.prisma.courseInstructor.update({
+            where: { id: secRow.id },
+            data: { joinCode: await generateUniqueSectionJoinCode(this.prisma) },
+          });
+        } else {
+          data.joinCode = await this.generateUniqueJoinCode();
+        }
+      }
     }
 
     const updated = await this.prisma.course.update({
@@ -532,8 +802,18 @@ export class CoursesService {
       include: {
         instructor: { include: { profile: true } },
         instructors: { include: { instructor: { include: { profile: true } } } },
+        enrollments: { include: { section: true } },
       },
     });
+    const sections = this.mapBridgeInstructors(
+      (updated as any).instructors,
+      actor.role,
+      updated.enrollments,
+    );
+    const mySection =
+      actor.role === 'INSTRUCTOR'
+        ? sections.find((s) => s.instructor_id === actor.sub) || null
+        : null;
 
     return {
       id: updated.id,
@@ -541,12 +821,14 @@ export class CoursesService {
       title: updated.title,
       description: updated.description,
       academic_term: updated.academicTerm,
-      join_code: updated.joinCode,
+      join_code: mySection?.join_code ?? updated.joinCode,
       instructor_id: updated.instructorId,
       instructor_name: fullNameOf(updated.instructor),
       instructor_title: updated.instructor?.profile?.programOrTitle ?? null,
       instructor_avatar: avatarForEmail(updated.instructor?.email),
-      instructors: this.mapBridgeInstructors((updated as any).instructors),
+      instructors: sections,
+      sections,
+      my_section: mySection,
       created_at: updated.createdAt,
       updated_at: updated.updatedAt,
     };
@@ -566,6 +848,7 @@ export class CoursesService {
         outcomes: { include: { assignments: true }, orderBy: { id: 'asc' } },
         enrollments: {
           include: {
+            section: true,
             facultyInCharge: { include: { profile: true } },
             gradedBy: { include: { profile: true } },
           },
@@ -588,10 +871,26 @@ export class CoursesService {
     });
     if (!course) throw new NotFoundException('Course not found.');
 
+    const sections = this.mapBridgeInstructors(
+      (course as any).instructors,
+      actor.role,
+      course.enrollments,
+    );
+    const myInstructorSection =
+      actor.role === 'INSTRUCTOR'
+        ? sections.find((s) => s.instructor_id === actor.sub) || null
+        : null;
+
     const myEnr =
       actor.role === 'STUDENT'
         ? course.enrollments.find((e) => e.studentId === actor.sub)
         : undefined;
+    const myStudentSection =
+      actor.role === 'STUDENT' && myEnr
+        ? sections.find(
+            (s) => s.id === myEnr.sectionId || s.instructor_id === myEnr.facultyInChargeId,
+          ) || null
+        : null;
     const isApprovedStudent =
       actor.role !== 'STUDENT' || myEnr?.enrollmentStatus === 'APPROVED';
 
@@ -628,6 +927,17 @@ export class CoursesService {
           }
         }
 
+        const enrSection = enr
+          ? sections.find(
+              (s) => s.id === enr.sectionId || s.instructor_id === enr.facultyInChargeId,
+            ) || null
+          : null;
+        const inOtherSection =
+          actor.role === 'INSTRUCTOR' &&
+          Boolean(enr) &&
+          ['APPROVED', 'PENDING'].includes(enr!.enrollmentStatus) &&
+          !enrollmentMatchesInstructorSection(enr as any, actor.sub, myInstructorSection?.id);
+
         return {
           student_id: stu.id,
           first_name: stu.profile?.firstName || 'Student',
@@ -637,12 +947,18 @@ export class CoursesService {
           department: stu.profile?.department ?? null,
           program_or_title: stu.profile?.programOrTitle ?? null,
           enrollment_id: enr?.id ?? null,
+          section_id: enrSection?.id ?? enr?.sectionId ?? null,
+          section_name: enrSection?.section_name ?? enr?.section?.sectionName ?? null,
+          faculty_in_charge_id: enr?.facultyInChargeId ?? enrSection?.instructor_id ?? null,
           status,
           status_label,
           status_note,
           status_reason: enr?.statusReason ?? null,
           enrolled_at: enr?.enrolledAt ?? null,
-          faculty_in_charge_name: enr?.facultyInCharge ? fullNameOf(enr.facultyInCharge) : null,
+          faculty_in_charge_name: enr?.facultyInCharge
+            ? fullNameOf(enr.facultyInCharge)
+            : enrSection?.name ?? null,
+          in_other_section: inOtherSection,
           final_grade: enr?.finalGrade ? Number(enr.finalGrade) : null,
           final_grade_status: enr?.finalGradeStatus ?? null,
           grade_remarks: enr?.gradeRemarks ?? null,
@@ -652,30 +968,54 @@ export class CoursesService {
       });
     }
 
+    const relevantEnrollments =
+      actor.role === 'INSTRUCTOR' && myInstructorSection
+        ? course.enrollments.filter((e) =>
+            enrollmentMatchesInstructorSection(e as any, actor.sub, myInstructorSection.id),
+          )
+        : course.enrollments;
+
+    const displayInstructor =
+      myStudentSection ||
+      (myEnr?.facultyInCharge
+        ? {
+            instructor_id: myEnr.facultyInChargeId,
+            name: fullNameOf(myEnr.facultyInCharge),
+            title: myEnr.facultyInCharge?.profile?.programOrTitle ?? null,
+            avatar_url: avatarForEmail(myEnr.facultyInCharge?.email),
+          }
+        : null);
+
     return {
       id: course.id,
       course_code: course.courseCode,
       title: course.title,
       description: course.description,
       academic_term: course.academicTerm,
-      ...(actor.role !== 'STUDENT' ? { join_code: course.joinCode } : {}),
-      instructor_id: course.instructorId,
-      instructor_name: fullNameOf(course.instructor),
-      instructor_title: course.instructor?.profile?.programOrTitle ?? null,
-      instructor_avatar: avatarForEmail(course.instructor?.email),
-      instructors: this.mapBridgeInstructors((course as any).instructors),
+      ...(actor.role !== 'STUDENT'
+        ? { join_code: myInstructorSection?.join_code ?? course.joinCode }
+        : {}),
+      instructor_id: displayInstructor?.instructor_id ?? course.instructorId,
+      instructor_name: displayInstructor?.name ?? fullNameOf(course.instructor),
+      instructor_title: displayInstructor?.title ?? course.instructor?.profile?.programOrTitle ?? null,
+      instructor_avatar: displayInstructor?.avatar_url ?? avatarForEmail(course.instructor?.email),
+      instructors: sections,
+      sections,
+      my_section: actor.role === 'INSTRUCTOR' ? myInstructorSection : myStudentSection,
       created_at: course.createdAt,
       updated_at: course.updatedAt,
       enrollment_status:
         actor.role === 'STUDENT' ? (myEnr ? myEnr.enrollmentStatus : 'UNENROLLED') : undefined,
       enrollment_id: myEnr?.id ?? null,
+      section_id: myStudentSection?.id ?? myEnr?.sectionId ?? null,
+      section_name: myStudentSection?.section_name ?? myEnr?.section?.sectionName ?? null,
       status_reason: myEnr?.statusReason ?? null,
       final_grade: myEnr?.finalGrade ? Number(myEnr.finalGrade) : null,
       final_grade_status: myEnr?.finalGradeStatus ?? null,
       grade_remarks: myEnr?.gradeRemarks ?? null,
       graded_at: myEnr?.gradedAt ?? null,
-      enrolled_count: course.enrollments.filter((e) => e.enrollmentStatus === 'APPROVED').length,
-      pending_enrollment_count: course.enrollments.filter((e) => e.enrollmentStatus === 'PENDING').length,
+      enrolled_count: relevantEnrollments.filter((e) => e.enrollmentStatus === 'APPROVED').length,
+      pending_enrollment_count: relevantEnrollments.filter((e) => e.enrollmentStatus === 'PENDING').length,
       modules: isApprovedStudent
         ? course.modules
             .filter((m) => actor.role !== 'STUDENT' || m.isPublished)
@@ -1170,12 +1510,18 @@ export class CoursesService {
         enrollments: {
           where: { studentId },
           include: {
+            section: true,
+            facultyInCharge: { include: { profile: true } },
             interventions: { include: { recordedBy: { include: { profile: true } } } },
           },
         },
       },
     });
     if (!course) throw new NotFoundException('Course not found.');
+    const mySection =
+      actor.role === 'INSTRUCTOR'
+        ? course.instructors.find((ci) => ci.instructorId === actor.sub) || null
+        : null;
     if (actor.role === 'STUDENT') {
       if (actor.sub !== studentId) {
         throw new ForbiddenException('Students can only view their own Course Outcome attainment.');
@@ -1197,6 +1543,16 @@ export class CoursesService {
       include: { profile: true },
     });
     const enr = course.enrollments[0] || null;
+    if (
+      actor.role === 'INSTRUCTOR' &&
+      enr &&
+      !enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection?.id)
+    ) {
+      throw new ForbiddenException(
+        'Students assigned to another section are managed by that section’s faculty-in-charge.',
+      );
+    }
+
     const assignmentsByCo = new Map<number, any[]>();
     const submissionsByAssignment = new Map<number, any>();
     for (const a of course.assignments) {
@@ -1221,6 +1577,9 @@ export class CoursesService {
       course_code: course.courseCode,
       course_title: course.title,
       enrollment_id: enr?.id ?? null,
+      section_id: enr?.sectionId ?? null,
+      section_name: enr?.section?.sectionName ?? null,
+      instructor_name: enr?.facultyInCharge ? fullNameOf(enr.facultyInCharge) : null,
       student_id: studentId,
       student_name: fullNameOf(student),
       overall_attainment_pct: computed.csu_grading.weighted_average_pct,
@@ -1250,6 +1609,8 @@ export class CoursesService {
         enrollments: {
           where: { enrollmentStatus: 'APPROVED' },
           include: {
+            section: true,
+            facultyInCharge: { include: { profile: true } },
             student: { include: { profile: true } },
             interventions: { include: { recordedBy: { include: { profile: true } } } },
           },
@@ -1258,12 +1619,23 @@ export class CoursesService {
       },
     });
     if (!course) throw new NotFoundException('Course not found.');
+    const mySection =
+      actor.role === 'INSTRUCTOR'
+        ? course.instructors.find((ci) => ci.instructorId === actor.sub) || null
+        : null;
     const isAssigned =
       course.instructorId === actor.sub ||
       course.instructors.some((ci) => ci.instructorId === actor.sub);
     if (actor.role === 'INSTRUCTOR' && !isAssigned) {
       throw new ForbiddenException('You can only view CO attainment reports for your assigned courses.');
     }
+
+    const visibleEnrollments =
+      actor.role === 'INSTRUCTOR' && mySection
+        ? course.enrollments.filter((enr) =>
+            enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection.id),
+          )
+        : course.enrollments;
 
     const assignmentsByCo = new Map<number, any[]>();
     for (const a of course.assignments) {
@@ -1282,7 +1654,7 @@ export class CoursesService {
           : getDefaultCoWeight(idx, course.outcomes.length),
     }));
 
-    const rows = course.enrollments.map((enr) => {
+    const rows = visibleEnrollments.map((enr) => {
       const submissionsByAssignment = new Map<number, any>();
       for (const a of course.assignments) {
         const sub = a.submissions.find((s) => s.studentId === enr.studentId);
@@ -1304,6 +1676,9 @@ export class CoursesService {
         student_name: fullNameOf(enr.student),
         institutional_id: enr.student?.profile?.institutionalId ?? null,
         program_or_title: enr.student?.profile?.programOrTitle ?? null,
+        section_id: enr.sectionId ?? null,
+        section_name: enr.section?.sectionName ?? null,
+        instructor_name: enr.facultyInCharge ? fullNameOf(enr.facultyInCharge) : null,
         outcomes: computed.outcomes.map((o) => ({
           co_id: o.co_id,
           co_code: o.co_code,
@@ -1337,6 +1712,7 @@ export class CoursesService {
 
   async recordIntervention(courseId: number, dto: any, actor: any) {
     const course = await this.ensureCourseInstructor(courseId, actor);
+    const mySection = course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
     const enrollmentId = Number(dto.enrollment_id ?? dto.enrollmentId);
     const coId = Number(dto.co_id ?? dto.coId);
     const interventionScorePct = Number(dto.intervention_score_pct ?? dto.interventionScorePct);
@@ -1352,8 +1728,14 @@ export class CoursesService {
 
     const enr = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, courseId, enrollmentStatus: 'APPROVED' },
+      include: { section: true },
     });
     if (!enr) throw new NotFoundException('Approved enrollment not found in this course.');
+    if (!enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection?.id)) {
+      throw new ForbiddenException(
+        'You can only record interventions for students in your own section.',
+      );
+    }
 
     const co = await this.prisma.courseOutcome.findFirst({ where: { id: coId, courseId } });
     if (!co) throw new NotFoundException('Course Outcome not found in this course.');

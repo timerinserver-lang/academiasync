@@ -13,9 +13,15 @@ const emit = defineEmits<{
   assignInstructors: [course: Course]
 }>()
 
+const sectionsList = computed(() => props.course.sections || props.course.instructors || [])
+
 const instructorDisplay = computed(() => {
-  if (props.course.instructors?.length) {
-    return props.course.instructors.map((i) => i.name).join(', ')
+  const s = props.course.enrollment_status
+  if (s === 'APPROVED' || s === 'PENDING') {
+    return props.course.instructor_name || 'Unassigned'
+  }
+  if (sectionsList.value.length > 0) {
+    return sectionsList.value.map((i) => `${i.name} (${i.section_name})`).join(' · ')
   }
   return props.course.instructor_name || 'Unassigned'
 })
@@ -88,6 +94,21 @@ watch(
     <!-- Card Body -->
     <div class="gc-body">
       <div class="gc-chips">
+        <span
+          v-if="course.section_name && (course.enrollment_status === 'APPROVED' || course.enrollment_status === 'PENDING')"
+          class="badge badge-brand"
+        >
+          {{ course.section_name }}
+        </span>
+        <span
+          v-else-if="course.my_section"
+          class="badge badge-brand"
+        >
+          My Section: {{ course.my_section.section_name }}
+        </span>
+        <span v-else-if="sectionsList.length > 1" class="badge badge-brand">
+          {{ sectionsList.length }} sections
+        </span>
         <span v-if="course.academic_term" class="badge badge-info">
           {{ course.academic_term }}
         </span>
@@ -142,7 +163,7 @@ watch(
           class="btn btn-accent btn-sm"
           @click="emit('assignInstructors', course)"
         >
-          Manage Instructors ({{ course.instructors?.length || 1 }})
+          Manage Sections ({{ sectionsList.length || 1 }})
         </button>
         <button
           v-if="canRequestEnroll"

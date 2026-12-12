@@ -60,9 +60,29 @@ const isGatedStudent = computed(
 
 // Roster filtering, search & bulk selection
 const rosterFilter = ref<'ALL' | 'ENROLLED_GROUP' | 'UNENROLLED_GROUP' | RosterStudentStatus>('ALL')
+const rosterSectionFilter = ref<string>('ALL')
+const matrixSectionFilter = ref<string>('ALL')
 const rosterSearch = ref('')
 const selectedRosterIds = ref<number[]>([])
 const bulkBusy = ref(false)
+const selectedRequestSectionId = ref<number>(0)
+const adminAssignSectionTarget = reactive<Record<number, number>>({})
+
+const courseSections = computed(
+  () => coursesStore.current?.sections || coursesStore.current?.instructors || []
+)
+
+const filteredMatrixRows = computed(() => {
+  const rows = coursesStore.classMatrix?.rows || []
+  if (!auth.isAdmin || matrixSectionFilter.value === 'ALL') return rows
+  return rows.filter((r) => String(r.section_id || '') === matrixSectionFilter.value)
+})
+
+const inspectableRosterStudents = computed(() => {
+  const roster = coursesStore.current?.roster || []
+  if (auth.isInstructor) return roster.filter((r) => !r.in_other_section)
+  return roster
+})
 
 // Destructive action confirmation modal (Drop / Reject)
 const confirmModal = reactive<{
@@ -300,14 +320,29 @@ async function loadAll() {
     if (c.outcomes?.length && !assignmentForm.co_id) {
       assignmentForm.co_id = c.outcomes[0].id
     }
+    const secs = c.sections || c.instructors || []
+    if (secs.length && !secs.some((s) => s.id === selectedRequestSectionId.value)) {
+      selectedRequestSectionId.value = secs[0].id
+    }
+    if (c.roster?.length && secs.length) {
+      for (const stu of c.roster) {
+        if (!adminAssignSectionTarget[stu.student_id]) {
+          adminAssignSectionTarget[stu.student_id] = stu.section_id || secs[0].id
+        }
+      }
+    }
     if (auth.isStudent && auth.user && c.enrollment_status === 'APPROVED') {
       await coursesStore.fetchCOAttainment(c.id, auth.user.id).catch(() => {})
     } else if ((auth.isInstructor || auth.isAdmin) && c.roster?.length) {
       await coursesStore.fetchClassCOAttainment(c.id).catch(() => {})
-      const firstEnrolled = c.roster.find((r) => r.status === 'APPROVED') || c.roster[0]
+      const firstEnrolled =
+        c.roster.find((r) => r.status === 'APPROVED' && (auth.isAdmin || !r.in_other_section)) ||
+        c.roster.find((r) => auth.isAdmin || !r.in_other_section)
       if (firstEnrolled) {
         selectedStudentId.value = firstEnrolled.student_id
         await coursesStore.fetchCOAttainment(c.id, firstEnrolled.student_id).catch(() => {})
+      } else {
+        selectedStudentId.value = null
       }
     }
   }
@@ -429,12 +464,21 @@ const filteredRoster = computed(() => {
       matchesStatus = r.status === rosterFilter.value
     }
 
+    if (auth.isAdmin && rosterSectionFilter.value !== 'ALL') {
+      if (rosterSectionFilter.value === 'NONE') {
+        if (r.section_id) return false
+      } else if (String(r.section_id || '') !== rosterSectionFilter.value) {
+        return false
+      }
+    }
+
     const matchesSearch =
       !q ||
       `${r.first_name} ${r.last_name}`.toLowerCase().includes(q) ||
       (r.institutional_id || '').toLowerCase().includes(q) ||
       r.email.toLowerCase().includes(q) ||
-      (r.program_or_title || '').toLowerCase().includes(q)
+      (r.program_or_title || '').toLowerCase().includes(q) ||
+      (r.section_name || '').toLowerCase().includes(q)
 
     return matchesStatus && matchesSearch
   })
@@ -450,17 +494,21 @@ const unenrolledCount = computed(() =>
   ).length
 )
 
+const selectableVisibleRoster = computed(() =>
+  filteredRoster.value.filter((s) => !s.in_other_section)
+)
+
 const allVisibleSelected = computed(
   () =>
-    filteredRoster.value.length > 0 &&
-    filteredRoster.value.every((s) => selectedRosterIds.value.includes(s.student_id))
+    selectableVisibleRoster.value.length > 0 &&
+    selectableVisibleRoster.value.every((s) => selectedRosterIds.value.includes(s.student_id))
 )
 
 function toggleSelectAll() {
   if (allVisibleSelected.value) {
     selectedRosterIds.value = []
   } else {
-    selectedRosterIds.value = filteredRoster.value.map((s) => s.student_id)
+    selectedRosterIds.value = selectableVisibleRoster.value.map((s) => s.student_id)
   }
 }
 
@@ -487,9 +535,12 @@ function removeRubricRow(idx: number) {
 
 async function handleStudentRequestEnroll() {
   actionErr.value = []
+  const targetSectionId = selectedRequestSectionId.value || courseSections.value[0]?.id
   try {
-    await coursesStore.requestEnrollment(courseId.value)
-    toast.success('Enrollment request sent! Awaiting faculty-in-charge approval.')
+    const enr = await coursesStore.requestEnrollment(courseId.value, undefined, targetSectionId)
+    toast.success(
+      `Enrollment request sent${enr.section_name ? ` for ${enr.section_name}` : ''}! Awaiting faculty-in-charge approval.`
+    )
   } catch (err) {
     actionErr.value = extractApiError(err)
   }
@@ -544,12 +595,32 @@ async function handleEnrollStatus(
   }
 }
 
-async function handleDirectEnrollStudent(studentId: number, studentName?: string) {
+async function handleDirectEnrollStudent(studentId: number, studentName?: string, sectionId?: number) {
   busyId.value = studentId
   actionErr.value = []
   try {
-    await coursesStore.requestEnrollment(courseId.value, studentId)
-    toast.success(`${studentName || 'Student'} has been enrolled (APPROVED) in this course.`)
+    const enr = await coursesStore.requestEnrollment(courseId.value, studentId, sectionId)
+    toast.success(
+      `${studentName || 'Student'} has been assigned to ${enr.section_name || 'this course'} (APPROVED).`
+    )
+  } catch (err) {
+    actionErr.value = extractApiError(err)
+    toast.error(actionErr.value[0])
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function handleAdminReassignSection(stu: CourseRosterStudent, nextSectionId: number) {
+  if (!stu.enrollment_id || !nextSectionId || nextSectionId === stu.section_id) return
+  busyId.value = stu.enrollment_id
+  actionErr.value = []
+  try {
+    const updated = await coursesStore.assignEnrollmentSection(stu.enrollment_id, nextSectionId)
+    await coursesStore.fetchClassCOAttainment(courseId.value).catch(() => {})
+    toast.success(
+      `${stu.first_name} ${stu.last_name} moved to ${updated.section_name || 'selected section'}.`
+    )
   } catch (err) {
     actionErr.value = extractApiError(err)
     toast.error(actionErr.value[0])
@@ -1035,6 +1106,18 @@ function exportMatrixCsv() {
                 :status="coursesStore.current.enrollment_status"
               />
               <span
+                v-if="auth.isStudent && coursesStore.current.section_name && ['APPROVED', 'PENDING'].includes(coursesStore.current.enrollment_status || '')"
+                class="badge badge-brand"
+              >
+                {{ coursesStore.current.section_name }}
+              </span>
+              <span
+                v-else-if="auth.isInstructor && coursesStore.current.my_section"
+                class="badge badge-brand"
+              >
+                My Section: {{ coursesStore.current.my_section.section_name }}
+              </span>
+              <span
                 v-if="auth.isStudent && coursesStore.current.final_grade_status"
                 class="badge badge-success"
               >
@@ -1064,26 +1147,42 @@ function exportMatrixCsv() {
               </div>
               <div>
                 <div class="fw-700" style="color: #fff">
-                  {{
-                    coursesStore.current.instructors?.length
-                      ? coursesStore.current.instructors.map((i) => i.name).join(', ')
-                      : coursesStore.current.instructor_name
-                  }}
+                  <template v-if="auth.isStudent && ['APPROVED', 'PENDING'].includes(coursesStore.current.enrollment_status || '')">
+                    {{ coursesStore.current.instructor_name }}
+                  </template>
+                  <template v-else>
+                    {{
+                      courseSections.length
+                        ? courseSections.map((i) => `${i.name} (${i.section_name})`).join(' · ')
+                        : coursesStore.current.instructor_name
+                    }}
+                  </template>
                 </div>
                 <div class="text-xs" style="color: rgba(255, 255, 255, 0.85)">
-                  {{
-                    (coursesStore.current.instructors?.length || 1) > 1
-                      ? `${coursesStore.current.instructors?.length} Assigned Instructors`
-                      : 'Faculty-in-Charge'
-                  }}<span v-if="coursesStore.current.instructor_title"> · {{ coursesStore.current.instructor_title }}</span>
+                  <template v-if="auth.isStudent && coursesStore.current.section_name">
+                    Assigned Instructor · {{ coursesStore.current.section_name }}
+                  </template>
+                  <template v-else-if="auth.isInstructor && coursesStore.current.my_section">
+                    Handling {{ coursesStore.current.my_section.section_name }} · Shared Course Outcomes ({{ coursesStore.current.outcomes.length }} COs)
+                  </template>
+                  <template v-else>
+                    {{ courseSections.length > 1 ? `${courseSections.length} Course Sections (Shared COs)` : 'Faculty-in-Charge' }}
+                  </template><span v-if="coursesStore.current.instructor_title"> · {{ coursesStore.current.instructor_title }}</span>
                 </div>
               </div>
+            </div>
+            <div v-if="auth.isAdmin && courseSections.length" class="hero-sections-strip mt-3">
+              <span v-for="sec in courseSections" :key="sec.id" class="hero-section-pill">
+                <strong>{{ sec.section_name }}</strong> · {{ sec.name }}
+                <template v-if="sec.join_code"> · Code: <span class="font-mono">{{ sec.join_code }}</span></template>
+                · {{ sec.enrolled_count || 0 }} enrolled
+              </span>
             </div>
             <p v-if="coursesStore.current.description" class="mt-3 text-sm">
               {{ coursesStore.current.description }}
             </p>
             <div v-if="(auth.isInstructor || auth.isAdmin) && coursesStore.current.join_code" class="join-code-pill mt-3">
-              <span class="text-xs">Join Code:</span>
+              <span class="text-xs">{{ auth.isInstructor && coursesStore.current.my_section ? `${coursesStore.current.my_section.section_name} Join Code:` : 'Primary Join Code:' }}</span>
               <strong>{{ coursesStore.current.join_code }}</strong>
               <button type="button" class="jc-btn" @click="copyJoinCode">Copy</button>
               <button v-if="canEditCourseMeta" type="button" class="jc-btn" @click="regenerateJoinCode">Regenerate</button>
@@ -1123,7 +1222,7 @@ function exportMatrixCsv() {
               class="btn btn-accent"
               @click="showAssignModal = true"
             >
-              Manage Instructors ({{ coursesStore.current.instructors?.length || 1 }})
+              Manage Sections ({{ courseSections.length || 1 }})
             </button>
             <button
               v-if="canManageAcademic"
@@ -1167,6 +1266,23 @@ function exportMatrixCsv() {
             title="Previous Enrollment Note"
             :messages="coursesStore.current.status_reason"
           />
+
+          <div
+            v-if="courseSections.length > 1 && ['UNENROLLED', 'REJECTED', 'DROPPED', 'WITHDRAWN'].includes(coursesStore.current.enrollment_status || '')"
+            class="mt-3"
+          >
+            <label for="gate-section-select" class="form-label">Select Section &amp; Faculty-in-Charge *</label>
+            <select
+              id="gate-section-select"
+              v-model.number="selectedRequestSectionId"
+              class="form-select mt-1"
+              style="max-width: 420px"
+            >
+              <option v-for="sec in courseSections" :key="sec.id" :value="sec.id">
+                {{ sec.section_name }} — {{ sec.name }} ({{ pluralize(sec.enrolled_count || 0, 'student') }})
+              </option>
+            </select>
+          </div>
 
           <div class="gate-actions mt-3">
             <button
@@ -1484,26 +1600,46 @@ function exportMatrixCsv() {
               <div>
                 <h3>Class-Wide CO Attainment Matrix (F-CID-010)</h3>
                 <p class="text-xs text-muted mt-1">
-                  Enrolled students' Course Outcome scores, CSU disposition, task completeness, and recorded final grades.
+                  <template v-if="auth.isInstructor && coursesStore.current.my_section">
+                    Showing enrolled students in <strong>{{ coursesStore.current.my_section.section_name }}</strong> (Course Outcomes are shared across all sections).
+                  </template>
+                  <template v-else>
+                    Enrolled students' Course Outcome scores, CSU disposition, task completeness, and recorded final grades.
+                  </template>
                 </p>
               </div>
-              <button
-                v-if="coursesStore.classMatrix.rows.length"
-                type="button"
-                class="btn btn-outline btn-sm"
-                @click="exportMatrixCsv"
-              >
-                Export CSV
-              </button>
+              <div class="flex items-center gap-2 flex-wrap">
+                <select
+                  v-if="auth.isAdmin && courseSections.length > 1"
+                  v-model="matrixSectionFilter"
+                  aria-label="Filter CO matrix by section"
+                  class="form-select"
+                  style="width: auto; min-width: 165px"
+                >
+                  <option value="ALL">All Sections ({{ coursesStore.classMatrix.rows.length }})</option>
+                  <option v-for="sec in courseSections" :key="sec.id" :value="String(sec.id)">
+                    {{ sec.section_name }} ({{ sec.name }})
+                  </option>
+                </select>
+                <button
+                  v-if="coursesStore.classMatrix.rows.length"
+                  type="button"
+                  class="btn btn-outline btn-sm"
+                  @click="exportMatrixCsv"
+                >
+                  Export CSV
+                </button>
+              </div>
             </div>
-            <p v-if="!coursesStore.classMatrix.rows.length" class="text-sm text-muted">
-              No enrolled students in this course yet.
+            <p v-if="!filteredMatrixRows.length" class="text-sm text-muted">
+              No enrolled students in this view yet.
             </p>
             <div v-else class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
                     <th>Student</th>
+                    <th class="cell-nowrap">Section</th>
                     <th v-for="co in coursesStore.classMatrix.outcomes" :key="co.id" class="cell-nowrap">
                       {{ co.co_code }}
                     </th>
@@ -1515,10 +1651,14 @@ function exportMatrixCsv() {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="row in coursesStore.classMatrix.rows" :key="row.student_id">
+                  <tr v-for="row in filteredMatrixRows" :key="row.student_id">
                     <td>
                       <div class="fw-600 cell-nowrap">{{ row.student_name }}</div>
                       <div class="text-xs text-muted">{{ row.institutional_id || row.program_or_title || '—' }}</div>
+                    </td>
+                    <td class="cell-nowrap">
+                      <span v-if="row.section_name" class="badge badge-slate">{{ row.section_name }}</span>
+                      <span v-else class="text-xs text-muted">—</span>
                     </td>
                     <td v-for="o in row.outcomes" :key="o.co_id" class="cell-nowrap">
                       <span
@@ -1577,17 +1717,17 @@ function exportMatrixCsv() {
             </div>
           </div>
 
-          <div v-if="(auth.isInstructor || auth.isAdmin) && coursesStore.current.roster.length" class="card">
+          <div v-if="(auth.isInstructor || auth.isAdmin) && inspectableRosterStudents.length" class="card">
             <label for="co-student-select" class="form-label">Inspect Individual Student CO Attainment</label>
             <select
               id="co-student-select"
-              :value="selectedStudentId"
+              :value="selectedStudentId || ''"
               class="form-select mt-1"
               style="max-width: 420px"
               @change="onSelectStudentCO(Number(($event.target as HTMLSelectElement).value))"
             >
-              <option v-for="s in coursesStore.current.roster" :key="s.student_id" :value="s.student_id">
-                {{ s.first_name }} {{ s.last_name }} ({{ s.institutional_id || s.email }}) — {{ s.status_label }}
+              <option v-for="s in inspectableRosterStudents" :key="s.student_id" :value="s.student_id">
+                {{ s.first_name }} {{ s.last_name }} ({{ s.institutional_id || s.email }})<template v-if="s.section_name"> · {{ s.section_name }}</template> — {{ s.status_label }}
               </option>
             </select>
           </div>
@@ -1780,15 +1920,30 @@ function exportMatrixCsv() {
               </button>
             </div>
 
-            <div class="roster-search-wrap">
-              <label for="roster-search" class="sr-only">Search students by name or Institutional ID</label>
-              <input
-                id="roster-search"
-                v-model="rosterSearch"
-                type="search"
-                class="form-input roster-search-input"
-                placeholder="Search name, ID, or program..."
-              />
+            <div class="flex items-center gap-2 flex-wrap">
+              <select
+                v-if="auth.isAdmin && courseSections.length > 1"
+                v-model="rosterSectionFilter"
+                aria-label="Filter roster by section"
+                class="form-select"
+                style="width: auto; min-width: 155px"
+              >
+                <option value="ALL">All Sections</option>
+                <option v-for="sec in courseSections" :key="sec.id" :value="String(sec.id)">
+                  {{ sec.section_name }} ({{ sec.name }})
+                </option>
+                <option value="NONE">Unassigned</option>
+              </select>
+              <div class="roster-search-wrap">
+                <label for="roster-search" class="sr-only">Search students by name or Institutional ID</label>
+                <input
+                  id="roster-search"
+                  v-model="rosterSearch"
+                  type="search"
+                  class="form-input roster-search-input"
+                  placeholder="Search name, ID, or program..."
+                />
+              </div>
             </div>
           </div>
 
@@ -1829,6 +1984,7 @@ function exportMatrixCsv() {
                     />
                   </th>
                   <th>Student</th>
+                  <th class="cell-nowrap">Section</th>
                   <th class="cell-nowrap">Institutional ID</th>
                   <th class="cell-nowrap">Program</th>
                   <th class="cell-nowrap">Enrollment Status</th>
@@ -1840,6 +1996,7 @@ function exportMatrixCsv() {
                 <tr v-for="stu in filteredRoster" :key="stu.student_id">
                   <td v-if="canManageAcademic">
                     <input
+                      v-if="!stu.in_other_section"
                       type="checkbox"
                       :aria-label="`Select ${stu.first_name} ${stu.last_name}`"
                       :checked="selectedRosterIds.includes(stu.student_id)"
@@ -1849,6 +2006,12 @@ function exportMatrixCsv() {
                   <td>
                     <div class="fw-600 cell-nowrap">{{ stu.first_name }} {{ stu.last_name }}</div>
                     <div class="text-xs text-muted">{{ stu.email }}</div>
+                  </td>
+                  <td class="cell-nowrap">
+                    <span v-if="stu.section_name" class="badge" :class="stu.in_other_section ? 'badge-slate' : 'badge-brand'">
+                      {{ stu.section_name }}
+                    </span>
+                    <span v-else class="text-xs text-muted">—</span>
                   </td>
                   <td class="text-sm cell-nowrap">{{ stu.institutional_id || '—' }}</td>
                   <td class="text-sm cell-nowrap">{{ stu.program_or_title || '—' }}</td>
@@ -1866,11 +2029,14 @@ function exportMatrixCsv() {
                       </span>
                     </div>
                     <div v-if="stu.faculty_in_charge_name" class="mt-1">
-                      Supervisor: {{ stu.faculty_in_charge_name }}
+                      Instructor: {{ stu.faculty_in_charge_name }}
                     </div>
                   </td>
                   <td class="cell-nowrap">
-                    <div v-if="canManageAcademic" class="roster-action-row">
+                    <div v-if="canManageAcademic && stu.in_other_section" class="text-xs text-muted">
+                      <span class="badge badge-slate">In {{ stu.section_name }} ({{ stu.faculty_in_charge_name }})</span>
+                    </div>
+                    <div v-else-if="canManageAcademic" class="roster-action-row">
                       <template v-if="stu.status === 'PENDING' && stu.enrollment_id">
                         <button
                           type="button"
@@ -1915,6 +2081,43 @@ function exportMatrixCsv() {
                           @click="handleDirectEnrollStudent(stu.student_id, `${stu.first_name} ${stu.last_name}`)"
                         >
                           {{ stu.status === 'UNENROLLED' ? 'Enroll Student' : 'Re-enroll' }}
+                        </button>
+                      </template>
+                    </div>
+                    <div v-else-if="auth.isAdmin && courseSections.length" class="roster-action-row">
+                      <template v-if="stu.enrollment_id && ['APPROVED', 'PENDING'].includes(stu.status)">
+                        <select
+                          :value="stu.section_id || ''"
+                          class="form-select"
+                          style="width: auto; min-width: 145px; padding: 0.25rem 0.45rem; font-size: 0.78rem"
+                          :disabled="busyId === stu.enrollment_id || Boolean(stu.final_grade_status)"
+                          :aria-label="`Assign section for ${stu.first_name} ${stu.last_name}`"
+                          @change="handleAdminReassignSection(stu, Number(($event.target as HTMLSelectElement).value))"
+                        >
+                          <option v-for="sec in courseSections" :key="sec.id" :value="sec.id">
+                            {{ sec.section_name }} ({{ sec.name }})
+                          </option>
+                        </select>
+                      </template>
+                      <template v-else>
+                        <select
+                          v-model.number="adminAssignSectionTarget[stu.student_id]"
+                          class="form-select"
+                          style="width: auto; min-width: 135px; padding: 0.25rem 0.45rem; font-size: 0.78rem"
+                          :disabled="busyId === stu.student_id"
+                          :aria-label="`Target section for ${stu.first_name} ${stu.last_name}`"
+                        >
+                          <option v-for="sec in courseSections" :key="sec.id" :value="sec.id">
+                            {{ sec.section_name }} ({{ sec.name }})
+                          </option>
+                        </select>
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-xs"
+                          :disabled="busyId === stu.student_id"
+                          @click="handleDirectEnrollStudent(stu.student_id, `${stu.first_name} ${stu.last_name}`, adminAssignSectionTarget[stu.student_id])"
+                        >
+                          Assign Section
                         </button>
                       </template>
                     </div>
@@ -2508,5 +2711,18 @@ function exportMatrixCsv() {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   border: 0;
+}
+.hero-sections-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.hero-section-pill {
+  font-size: 0.76rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
 }
 </style>
