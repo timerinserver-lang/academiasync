@@ -90,13 +90,13 @@ const filteredCourses = computed(() => {
 })
 
 const programOrTitleLabel = computed(() => {
-  if (form.role === 'STUDENT') return 'Program & Section'
+  if (form.role === 'STUDENT') return 'Program'
   if (form.role === 'INSTRUCTOR') return 'Academic Rank / Title'
   return 'Role / Title'
 })
 
 const programOrTitlePlaceholder = computed(() => {
-  if (form.role === 'STUDENT') return 'e.g. BSIT - 3A'
+  if (form.role === 'STUDENT') return 'e.g. BSIT'
   if (form.role === 'INSTRUCTOR') return 'e.g. Instructor II'
   return 'e.g. System Administrator'
 })

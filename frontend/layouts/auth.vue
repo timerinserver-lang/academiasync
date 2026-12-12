@@ -13,7 +13,7 @@
         <slot />
       </div>
       <p class="auth-footer">
-        BSIT – AIEM1 · Outcomes-Based Education Portal · Compliant with RA 10173
+        Outcomes-Based Education Portal · Compliant with RA 10173
       </p>
     </main>
   </div>

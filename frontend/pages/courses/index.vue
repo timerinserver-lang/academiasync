@@ -311,8 +311,8 @@ const statusOptions = [
           <FormField
             v-model="newCourse.course_code"
             name="course_code"
-            label="Course Code & Section"
-            placeholder="e.g. IT-310 - BSIT 3A"
+            label="Course Code"
+            placeholder="e.g. IT-310"
             required
           />
           <FormField

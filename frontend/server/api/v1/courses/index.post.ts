@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
 
   const errors: string[] = []
   if (course_code.length < 3 || course_code.length > 50) {
-    errors.push('Course code must be between 3 and 50 characters (e.g. ITE-18-AIEM1).')
+    errors.push('Course code must be between 3 and 50 characters (e.g. ITE-18).')
   }
   if (title.length < 3 || title.length > 200) {
     errors.push('Course title must be between 3 and 200 characters.')

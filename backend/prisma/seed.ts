@@ -88,7 +88,7 @@ async function main() {
           lastName: 'Doe',
           institutionalId: '2024-01042',
           department: 'CCIS',
-          programOrTitle: 'BSIT - AIEM1',
+          programOrTitle: 'BSIT',
         },
       },
     },
@@ -107,7 +107,7 @@ async function main() {
           lastName: 'Santos',
           institutionalId: '2024-01088',
           department: 'CCIS',
-          programOrTitle: 'BSIT - AIEM1',
+          programOrTitle: 'BSIT',
         },
       },
     },
@@ -129,17 +129,17 @@ async function main() {
           lastName: 'Mendoza',
           institutionalId: '2026-01409',
           department: 'CCIS',
-          programOrTitle: 'BSIT - 3A',
+          programOrTitle: 'BSIT',
         },
       },
     },
   });
 
   const ite18 = await prisma.course.upsert({
-    where: { courseCode: 'ITE-18-AIEM1' },
+    where: { courseCode: 'ITE-18' },
     update: {},
     create: {
-      courseCode: 'ITE-18-AIEM1',
+      courseCode: 'ITE-18',
       title: 'Application Development and Emerging Technologies',
       description:
         'Design and build full-stack, component-based web applications with RESTful APIs, normalized databases, RBAC security, and OBE assessment workflows.',

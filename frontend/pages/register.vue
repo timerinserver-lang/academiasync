@@ -173,8 +173,8 @@ async function onSubmit() {
         <FormField
           v-model="form.program_or_title"
           name="program_or_title"
-          label="Program & Section"
-          placeholder="e.g. BSIT - 3A"
+          label="Program"
+          placeholder="e.g. BSIT"
         />
       </div>
 

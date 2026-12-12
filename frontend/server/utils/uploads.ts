@@ -113,7 +113,7 @@ function seedSampleFiles(store: Map<string, StoredUploadFile>, uploadsDir: strin
       fileName: 'academiasync-erd-14tables.pdf',
       mimeType: 'application/pdf',
       data: buildSamplePdf('AcademiaSync - 14-Table Normalized ERD (ITE 18)', [
-        'Student: Jane Doe (2024-01042) | Course: ITE-18-AIEM1 | Outcome: CO1',
+        'Student: Jane Doe (2024-01042) | Course: ITE-18 | Outcome: CO1',
         '1. Users, Profiles & RefreshTokens normalized to 3NF with FK integrity.',
         '2. Courses <-> Instructors M:N bridging table (course_instructors).',
         '3. CourseOutcomes, CourseModules, CourseAnnouncements, and Enrollments.',
@@ -129,7 +129,7 @@ function seedSampleFiles(store: Map<string, StoredUploadFile>, uploadsDir: strin
           {
             info: {
               name: 'AcademiaSync RBAC & JWT Collection v2',
-              course: 'ITE-18-AIEM1',
+              course: 'ITE-18',
               student: 'Jane Doe (2024-01042)',
             },
             requests: [
@@ -148,7 +148,7 @@ function seedSampleFiles(store: Map<string, StoredUploadFile>, uploadsDir: strin
       fileName: 'jwt-guard-demo-screenshots.pdf',
       mimeType: 'application/pdf',
       data: buildSamplePdf('JWT & RBAC Guards Demonstration (Lab 2)', [
-        'Student: Mark Santos (2024-01088) | Course: ITE-18-AIEM1 | Outcome: CO2',
+        'Student: Mark Santos (2024-01088) | Course: ITE-18 | Outcome: CO2',
         'Verified Endpoints:',
         '- POST /api/v1/auth/login -> returns signed JWT access & refresh token.',
         '- POST /api/v1/auth/refresh -> rotates refresh token hash in DB.',
@@ -195,9 +195,9 @@ function seedSampleFiles(store: Map<string, StoredUploadFile>, uploadsDir: strin
       mimeType: 'application/pdf',
       data: buildSamplePdf('Caraga State University - Certificate of Registration (AY 2025-2026)', [
         'Student Name: Carlo Mendoza',
-        'Student ID: 2026-01409 | Program: BSIT - 3A | College: CCIS',
+        'Student ID: 2026-01409 | Program: BSIT | College: CCIS',
         'Enrollment Status: Officially Enrolled (2nd Semester AY 2025-2026)',
-        'Subjects: ITE-18-AIEM1, IT 108, IT-101',
+        'Subjects: ITE-18, IT 108, IT-101',
         'Registrar Verification Stamp: CSU-REG-2026-01409',
       ]),
     },

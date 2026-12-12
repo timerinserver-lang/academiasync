@@ -380,7 +380,7 @@ function createInitialDb(): DatabaseState {
         last_name: 'Doe',
         institutional_id: '2024-01042',
         department: 'CCIS',
-        program_or_title: 'BSIT - AIEM1',
+        program_or_title: 'BSIT',
         contact_number: '0917-555-0101',
       },
       {
@@ -411,7 +411,7 @@ function createInitialDb(): DatabaseState {
         last_name: 'Santos',
         institutional_id: '2024-01088',
         department: 'CCIS',
-        program_or_title: 'BSIT - AIEM1',
+        program_or_title: 'BSIT',
         contact_number: '0917-555-0404',
       },
       {
@@ -432,7 +432,7 @@ function createInitialDb(): DatabaseState {
         last_name: 'Villanueva',
         institutional_id: '2024-01105',
         department: 'CCIS',
-        program_or_title: 'BSIT - AIEM1',
+        program_or_title: 'BSIT',
         contact_number: '0917-555-0606',
       },
       {
@@ -442,7 +442,7 @@ function createInitialDb(): DatabaseState {
         last_name: 'Mendoza',
         institutional_id: '2024-01129',
         department: 'CCIS',
-        program_or_title: 'BSIT - AIEM2',
+        program_or_title: 'BSIT',
         contact_number: '0917-555-0707',
       },
       {
@@ -452,7 +452,7 @@ function createInitialDb(): DatabaseState {
         last_name: 'Lim',
         institutional_id: '2024-01144',
         department: 'CCIS',
-        program_or_title: 'BSCS - 3A',
+        program_or_title: 'BSCS',
         contact_number: '0917-555-0808',
       },
       {
@@ -462,7 +462,7 @@ function createInitialDb(): DatabaseState {
         last_name: 'Mendoza',
         institutional_id: '2026-01409',
         department: 'CCIS',
-        program_or_title: 'BSIT - 3A',
+        program_or_title: 'BSIT',
         contact_number: '0917-555-0909',
       },
     ],
@@ -470,7 +470,7 @@ function createInitialDb(): DatabaseState {
     courses: [
       {
         id: 1,
-        course_code: 'ITE-18-AIEM1',
+        course_code: 'ITE-18',
         title: 'Application Development and Emerging Technologies',
         description:
           'Design and build full-stack, component-based web applications with RESTful APIs, normalized databases, RBAC security, and Outcomes-Based Education (OBE) assessment workflows.',
@@ -1510,8 +1510,8 @@ function createInitialDb(): DatabaseState {
         sender_id: 6,
         recipient_id: 2,
         course_id: 1,
-        subject: 'Enrollment Approval Request — ITE-18-AIEM1',
-        body: 'Hello Prof. Dela Cruz, I submitted my enrollment request for ITE-18-AIEM1 yesterday. Kindly review when convenient. Thank you!',
+        subject: 'Enrollment Approval Request — ITE-18',
+        body: 'Hello Prof. Dela Cruz, I submitted my enrollment request for ITE-18 yesterday. Kindly review when convenient. Thank you!',
         is_read: false,
         sent_at: daysAgo(1),
       },
