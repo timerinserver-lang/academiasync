@@ -150,8 +150,8 @@ async function main() {
   });
 
   const ite18SecA = await prisma.courseInstructor.upsert({
-    where: { courseId_instructorId: { courseId: ite18.id, instructorId: ramon.id } },
-    update: { isPrimary: true, sectionName: 'Section A', joinCode: 'ITE18A' },
+    where: { courseId_sectionName: { courseId: ite18.id, sectionName: 'Section A' } },
+    update: { isPrimary: true, instructorId: ramon.id, joinCode: 'ITE18A' },
     create: {
       courseId: ite18.id,
       instructorId: ramon.id,
@@ -161,8 +161,8 @@ async function main() {
     },
   });
   const ite18SecB = await prisma.courseInstructor.upsert({
-    where: { courseId_instructorId: { courseId: ite18.id, instructorId: maria.id } },
-    update: { sectionName: 'Section B', joinCode: 'ITE18B' },
+    where: { courseId_sectionName: { courseId: ite18.id, sectionName: 'Section B' } },
+    update: { instructorId: maria.id, joinCode: 'ITE18B' },
     create: {
       courseId: ite18.id,
       instructorId: maria.id,
@@ -191,8 +191,8 @@ async function main() {
   });
 
   const it108SecA = await prisma.courseInstructor.upsert({
-    where: { courseId_instructorId: { courseId: it108.id, instructorId: maria.id } },
-    update: { isPrimary: true, sectionName: 'Section A', joinCode: 'IT108A' },
+    where: { courseId_sectionName: { courseId: it108.id, sectionName: 'Section A' } },
+    update: { isPrimary: true, instructorId: maria.id, joinCode: 'IT108A' },
     create: {
       courseId: it108.id,
       instructorId: maria.id,
@@ -270,11 +270,19 @@ async function main() {
   ];
 
   for (const mod of it108Modules) {
-    await prisma.courseModule.upsert({
-      where: { courseId_sequenceOrder: { courseId: it108.id, sequenceOrder: mod.sequenceOrder } },
-      update: { title: mod.title, summary: mod.summary },
-      create: { courseId: it108.id, ...mod, isPublished: true },
+    const existingMod = await prisma.courseModule.findFirst({
+      where: { courseId: it108.id, sequenceOrder: mod.sequenceOrder, sectionId: it108SecA.id },
     });
+    if (existingMod) {
+      await prisma.courseModule.update({
+        where: { id: existingMod.id },
+        data: { title: mod.title, summary: mod.summary },
+      });
+    } else {
+      await prisma.courseModule.create({
+        data: { courseId: it108.id, sectionId: it108SecA.id, ...mod, isPublished: true },
+      });
+    }
   }
 
   const existingIt108Assignments = await prisma.assignment.count({ where: { courseId: it108.id } });
@@ -284,6 +292,7 @@ async function main() {
       data: [
         {
           courseId: it108.id,
+          sectionId: it108SecA.id,
           coId: createdCOs['CO1'],
           title: 'Activity Sheet #1: Basic SQL Joins & Aggregate Functions',
           description: 'Execute PostgreSQL JOIN queries, GROUP BY aggregates, and normalization analysis.',
@@ -296,6 +305,7 @@ async function main() {
         },
         {
           courseId: it108.id,
+          sectionId: it108SecA.id,
           coId: createdCOs['CO1'],
           title: 'Midterm Written Exam (CO1 Component)',
           description: 'Evaluate DBMS architecture, SQL query processing, and 1NF-BCNF normalization.',
@@ -308,6 +318,7 @@ async function main() {
         },
         {
           courseId: it108.id,
+          sectionId: it108SecA.id,
           coId: createdCOs['CO2'],
           title: 'Activity Sheet #4: Database Views, Indexing & Functions',
           description: 'Create controlled database views, evaluate indexes, and write custom functions.',
@@ -320,6 +331,7 @@ async function main() {
         },
         {
           courseId: it108.id,
+          sectionId: it108SecA.id,
           coId: createdCOs['CO3'],
           title: 'MCO3 Technical Paper: RBAC Security, Backup/Recovery & NoSQL',
           description: 'Configure PostgreSQL RBAC roles, backup/recovery plans, and NoSQL architecture analysis.',

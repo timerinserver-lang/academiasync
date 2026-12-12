@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getQuery, getRouterParam } from 'h3'
 import {
   getDb,
   getUserFullName,
@@ -11,15 +11,19 @@ export default defineEventHandler((event) => {
   const user = requireAuth(event, ['ADMIN'])
   const courseId = Number(getRouterParam(event, 'courseId'))
   const instructorId = Number(getRouterParam(event, 'instructorId'))
+  const query = getQuery(event)
+  const sectionIdParam = query.section_id ? Number(query.section_id) : undefined
   const db = getDb()
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
 
   const links = db.course_instructors.filter((ci) => ci.course_id === courseId)
-  const target = links.find((ci) => ci.instructor_id === instructorId)
-  if (!target) throw notFound('Instructor is not assigned to this course.')
-  if (links.length <= 1) throw badRequest('A course must have at least one assigned instructor.')
+  const target = sectionIdParam
+    ? links.find((ci) => ci.id === sectionIdParam && ci.instructor_id === instructorId)
+    : links.find((ci) => ci.instructor_id === instructorId)
+  if (!target) throw notFound('Instructor section is not assigned to this course.')
+  if (links.length <= 1) throw badRequest('A course must have at least one assigned section.')
 
   const activeCount = db.enrollments.filter(
     (e) =>

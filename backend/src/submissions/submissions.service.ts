@@ -164,16 +164,18 @@ export class SubmissionsService {
   async listForAssignment(assignmentId: number, actor: any) {
     const a = await this.prisma.assignment.findUnique({
       where: { id: assignmentId },
-      include: { course: { include: { instructors: true } } },
+      include: { course: { include: { instructors: true } }, section: true },
     });
     if (!a) throw new NotFoundException('Assignment not found.');
-    const mySection =
+    const mySections =
       actor.role === 'INSTRUCTOR'
-        ? a.course.instructors.find((ci) => ci.instructorId === actor.sub) || null
-        : null;
-    const isAssigned = a.course.instructorId === actor.sub || Boolean(mySection);
-    if (actor.role === 'INSTRUCTOR' && !isAssigned) {
-      throw new ForbiddenException('You can only view submissions for courses you teach.');
+        ? a.course.instructors.filter((ci) => ci.instructorId === actor.sub)
+        : [];
+    const ownsAssignmentSection = a.sectionId
+      ? mySections.some((ci) => ci.id === a.sectionId)
+      : mySections.length > 0;
+    if (actor.role === 'INSTRUCTOR' && !ownsAssignmentSection) {
+      throw new ForbiddenException('You do not have access to submissions for another instructor’s section.');
     }
     const [rows, enrollments] = await Promise.all([
       this.prisma.submission.findMany({
@@ -201,7 +203,9 @@ export class SubmissionsService {
       actor.role === 'INSTRUCTOR'
         ? rows.filter((s) => {
             const enr = enrByStudent.get(s.studentId);
-            return enr ? enrollmentMatchesInstructorSection(enr as any, actor.sub, mySection?.id) : false;
+            return enr
+              ? enrollmentMatchesInstructorSection(enr as any, actor.sub, a.sectionId ?? undefined)
+              : false;
           })
         : rows;
     return visible.map((s) => this.mapSubmission(s, enrByStudent.get(s.studentId)));
@@ -220,6 +224,9 @@ export class SubmissionsService {
       where: { studentId: actor.sub, courseId: a.courseId, enrollmentStatus: 'APPROVED' },
     });
     if (!enr) throw new ForbiddenException('You must have an APPROVED enrollment in this course to submit.');
+    if (a.sectionId && enr.sectionId && a.sectionId !== enr.sectionId) {
+      throw new ForbiddenException('This assignment belongs to a different course section.');
+    }
 
     const existing = await this.prisma.submission.findUnique({
       where: { assignmentId_studentId: { assignmentId, studentId: actor.sub } },
@@ -399,10 +406,12 @@ export class SubmissionsService {
       },
     });
     if (!sub) throw new NotFoundException('Submission not found.');
-    const mySection = sub.assignment.course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
-    const isAssigned = sub.assignment.course.instructorId === actor.sub || Boolean(mySection);
-    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
-      throw new ForbiddenException('Only an assigned course instructor can grade submissions.');
+    const ownedSections = sub.assignment.course.instructors.filter((ci) => ci.instructorId === actor.sub);
+    const ownsAssignmentSection = sub.assignment.sectionId
+      ? ownedSections.some((ci) => ci.id === sub.assignment.sectionId)
+      : ownedSections.length > 0 || sub.assignment.course.instructorId === actor.sub;
+    if (actor.role !== 'INSTRUCTOR' || !ownsAssignmentSection) {
+      throw new ForbiddenException('Only an instructor handling this section can grade submissions.');
     }
     const studentEnrollment = await this.prisma.enrollment.findUnique({
       where: { studentId_courseId: { studentId: sub.studentId, courseId: sub.assignment.courseId } },
@@ -410,7 +419,11 @@ export class SubmissionsService {
     });
     if (
       studentEnrollment &&
-      !enrollmentMatchesInstructorSection(studentEnrollment as any, actor.sub, mySection?.id)
+      !enrollmentMatchesInstructorSection(
+        studentEnrollment as any,
+        actor.sub,
+        sub.assignment.sectionId ?? undefined,
+      )
     ) {
       throw new ForbiddenException(
         'You can only grade submissions for students assigned to your section.',

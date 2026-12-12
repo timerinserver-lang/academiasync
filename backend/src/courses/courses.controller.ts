@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -38,9 +39,14 @@ export class CoursesController {
   @Get(':courseId')
   getOne(
     @Param('courseId', ParseIntPipe) courseId: number,
+    @Query('section_id') sectionId: string | undefined,
     @CurrentUser() actor: any,
   ) {
-    return this.service.getCourseDetail(courseId, actor);
+    return this.service.getCourseDetail(
+      courseId,
+      actor,
+      sectionId ? Number(sectionId) : undefined,
+    );
   }
 
   @Patch(':courseId')
@@ -83,9 +89,14 @@ export class CoursesController {
   @Get(':courseId/modules')
   listModules(
     @Param('courseId', ParseIntPipe) courseId: number,
+    @Query('section_id') sectionId: string | undefined,
     @CurrentUser() actor: any,
   ) {
-    return this.service.listModules(courseId, actor);
+    return this.service.listModules(
+      courseId,
+      actor,
+      sectionId ? Number(sectionId) : undefined,
+    );
   }
 
   @Post(':courseId/modules')
@@ -122,9 +133,14 @@ export class CoursesController {
   @Get(':courseId/announcements')
   listAnnouncements(
     @Param('courseId', ParseIntPipe) courseId: number,
+    @Query('section_id') sectionId: string | undefined,
     @CurrentUser() actor: any,
   ) {
-    return this.service.listAnnouncements(courseId, actor);
+    return this.service.listAnnouncements(
+      courseId,
+      actor,
+      sectionId ? Number(sectionId) : undefined,
+    );
   }
 
   @Post(':courseId/announcements')
@@ -198,9 +214,14 @@ export class CoursesController {
   @Roles('INSTRUCTOR', 'ADMIN')
   classMatrix(
     @Param('courseId', ParseIntPipe) courseId: number,
+    @Query('section_id') sectionId: string | undefined,
     @CurrentUser() actor: any,
   ) {
-    return this.service.getClassCOAttainmentMatrix(courseId, actor);
+    return this.service.getClassCOAttainmentMatrix(
+      courseId,
+      actor,
+      sectionId ? Number(sectionId) : undefined,
+    );
   }
 
   @Post(':courseId/interventions')

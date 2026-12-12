@@ -19,10 +19,11 @@ export default defineEventHandler(async (event) => {
 
   const course = db.courses.find((c) => c.id === enr.course_id)
   if (!course) throw notFound('Associated course not found.')
-  const mySection = getCourseSectionForInstructor(course.id, user.id)
+  const mySection = getCourseSectionForInstructor(course.id, user.id, enr.section_id)
   if (
+    !mySection ||
     !isCourseInstructor(course.id, user.id) ||
-    !enrollmentMatchesInstructorSection(enr, user.id, mySection?.id)
+    !enrollmentMatchesInstructorSection(enr, user.id, mySection.id)
   ) {
     throw forbidden(
       'Only the faculty-in-charge of this student’s section can record a final grade.'

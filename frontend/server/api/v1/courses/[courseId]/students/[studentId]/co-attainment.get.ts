@@ -39,8 +39,10 @@ export default defineEventHandler((event): StudentCOAttainment => {
 
   const enr = db.enrollments.find((e) => e.course_id === courseId && e.student_id === studentId) || null
   if (user.role === 'INSTRUCTOR') {
-    const mySection = getCourseSectionForInstructor(courseId, user.id)
-    if (enr && !enrollmentMatchesInstructorSection(enr, user.id, mySection?.id)) {
+    const owned = enr
+      ? getCourseSectionForInstructor(courseId, user.id, enr.section_id)
+      : getCourseSectionForInstructor(courseId, user.id)
+    if (!owned || (enr && !enrollmentMatchesInstructorSection(enr, user.id, owned.id))) {
       throw forbidden(
         'Students assigned to another section are managed by that section’s faculty-in-charge.'
       )
@@ -53,13 +55,21 @@ export default defineEventHandler((event): StudentCOAttainment => {
           (ci) => ci.course_id === courseId && ci.instructor_id === enr.faculty_in_charge_id
         ) || null
     : null
+  const targetSectionId = enrSection?.id ?? enr?.section_id ?? null
   const outcomes = db.course_outcomes.filter((co) => co.course_id === courseId)
 
   let graded_tasks_count = 0
   let total_tasks_count = 0
 
   const items: COAttainmentItem[] = outcomes.map((co, idx) => {
-    const coAssignments = db.assignments.filter((a) => a.course_id === courseId && a.co_id === co.id)
+    const coAssignments = db.assignments.filter(
+      (a) =>
+        a.course_id === courseId &&
+        a.co_id === co.id &&
+        (!targetSectionId ||
+          a.section_id === targetSectionId ||
+          (!a.section_id && Boolean(enrSection?.is_primary)))
+    )
     total_tasks_count += coAssignments.length
     const co_weight_pct = co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length)
     const domain_tag = co.domain_tag || getDefaultCoDomain(idx)

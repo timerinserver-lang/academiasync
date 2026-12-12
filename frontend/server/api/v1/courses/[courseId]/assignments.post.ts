@@ -2,7 +2,8 @@ import { defineEventHandler, getRouterParam, readBody } from 'h3'
 import {
   getDb,
   nextId,
-  isCourseInstructor,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
   createNotificationsForMany,
 } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest } from '~/server/utils/auth'
@@ -15,11 +16,14 @@ export default defineEventHandler(async (event) => {
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (!isCourseInstructor(courseId, user.id)) {
-    throw forbidden('Only an assigned course instructor can create assignments.')
-  }
 
   const body = await readBody(event)
+  const requestedSectionId = body?.section_id ? Number(body.section_id) : undefined
+  const ownedSection = getCourseSectionForInstructor(courseId, user.id, requestedSectionId)
+  if (!ownedSection) {
+    throw forbidden('Access denied: you do not handle this course section.')
+  }
+
   const title = String(body?.title || '').trim()
   const description = body?.description ? String(body.description).trim() : null
   const co_id = Number(body?.co_id)
@@ -36,8 +40,11 @@ export default defineEventHandler(async (event) => {
   if (title.length < 3 || title.length > 200) errors.push('Title must be 3 to 200 characters.')
   const co = db.course_outcomes.find((c) => c.id === co_id && c.course_id === courseId)
   if (!co) errors.push('A valid Course Outcome (co_id) belonging to this course is required.')
-  if (module_id && !db.course_modules.some((m) => m.id === module_id && m.course_id === courseId)) {
-    errors.push('Selected module does not belong to this course.')
+  if (module_id) {
+    const mod = db.course_modules.find((m) => m.id === module_id && m.course_id === courseId)
+    if (!mod || (mod.section_id && mod.section_id !== ownedSection.id)) {
+      errors.push('Selected module does not belong to your section in this course.')
+    }
   }
   if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
     errors.push('Category must be QUIZ, ACTIVITY, LABORATORY, PROJECT, EXAM, or PRESENTATION.')
@@ -72,6 +79,7 @@ export default defineEventHandler(async (event) => {
   const assignment = {
     id: assignmentId,
     course_id: courseId,
+    section_id: ownedSection.id,
     co_id,
     module_id,
     title,
@@ -101,11 +109,16 @@ export default defineEventHandler(async (event) => {
   }
 
   const studentIds = db.enrollments
-    .filter((e) => e.course_id === courseId && e.enrollment_status === 'APPROVED')
+    .filter(
+      (e) =>
+        e.course_id === courseId &&
+        e.enrollment_status === 'APPROVED' &&
+        enrollmentMatchesInstructorSection(e, user.id, ownedSection.id)
+    )
     .map((e) => e.student_id)
   createNotificationsForMany(studentIds, {
     type: 'NEW_ASSIGNMENT',
-    title: `${course.course_code}: New ${category.toLowerCase()} — ${title}`,
+    title: `${course.course_code} (${ownedSection.section_name}): New ${category.toLowerCase()} — ${title}`,
     subtitle: `Mapped to ${co?.co_code || 'CO'} · Due ${new Date(due_date).toLocaleDateString()}`,
     link: `/assignments/${assignmentId}`,
   })

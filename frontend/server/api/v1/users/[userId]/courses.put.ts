@@ -64,7 +64,7 @@ export default defineEventHandler(async (event) => {
 
   for (const course of currentlyAssignedCourses) {
     if (!courseIds.includes(course.id)) {
-      const myLink = db.course_instructors.find(
+      const myLinks = db.course_instructors.filter(
         (ci) => ci.course_id === course.id && ci.instructor_id === userId
       )
       const otherLinks = db.course_instructors.filter(
@@ -79,11 +79,11 @@ export default defineEventHandler(async (event) => {
         (e) =>
           e.course_id === course.id &&
           ['APPROVED', 'PENDING'].includes(e.enrollment_status) &&
-          enrollmentMatchesInstructorSection(e, userId, myLink?.id)
+          myLinks.some((ml) => enrollmentMatchesInstructorSection(e, userId, ml.id))
       ).length
       if (activeCount > 0) {
         throw conflict(
-          `Cannot unassign from ${course.course_code} (${myLink?.section_name || 'assigned section'}) while ${activeCount} active/pending student(s) remain in that section. Reassign those students first.`
+          `Cannot unassign from ${course.course_code} (${myLinks.map((m) => m.section_name).join(', ') || 'assigned section'}) while ${activeCount} active/pending student(s) remain in that section. Reassign those students first.`
         )
       }
     }

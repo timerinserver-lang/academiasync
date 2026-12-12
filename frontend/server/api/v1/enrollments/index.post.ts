@@ -40,8 +40,8 @@ export default defineEventHandler(async (event) => {
     if (!isCourseInstructor(course_id, user.id)) {
       throw forbidden('Only an assigned faculty-in-charge can enroll students in this course.')
     }
-    targetSection = getCourseSectionForInstructor(course_id, user.id)
-    if (requestedSectionId && targetSection && requestedSectionId !== targetSection.id) {
+    targetSection = getCourseSectionForInstructor(course_id, user.id, requestedSectionId)
+    if (!targetSection) {
       throw forbidden('Instructors can only enroll students into their own assigned section.')
     }
   } else if (requestedSectionId) {

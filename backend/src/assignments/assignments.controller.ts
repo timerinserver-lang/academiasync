@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -26,9 +27,14 @@ export class CourseAssignmentsController {
   @Get()
   list(
     @Param('courseId', ParseIntPipe) courseId: number,
+    @Query('section_id') sectionId: string | undefined,
     @CurrentUser() actor: any,
   ) {
-    return this.service.listForCourse(courseId, actor);
+    return this.service.listForCourse(
+      courseId,
+      actor,
+      sectionId ? Number(sectionId) : undefined,
+    );
   }
 
   @Post()

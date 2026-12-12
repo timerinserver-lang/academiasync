@@ -87,16 +87,21 @@ export class EnrollmentsService {
 
     let targetSection: any = null;
     if (actor.role === 'INSTRUCTOR') {
-      targetSection = course.instructors.find((ci) => ci.instructorId === actor.sub) || null;
-      if (!targetSection && course.instructorId !== actor.sub) {
+      const ownedSections = course.instructors.filter((ci) => ci.instructorId === actor.sub);
+      if (ownedSections.length === 0) {
         throw new ForbiddenException(
           'Only an assigned faculty-in-charge can enroll students in this course.',
         );
       }
-      if (requestedSectionId && targetSection && requestedSectionId !== targetSection.id) {
-        throw new ForbiddenException(
-          'Instructors can only enroll students into their own assigned section.',
-        );
+      if (requestedSectionId) {
+        targetSection = ownedSections.find((ci) => ci.id === requestedSectionId) || null;
+        if (!targetSection) {
+          throw new ForbiddenException(
+            'Instructors can only enroll students into sections they handle.',
+          );
+        }
+      } else {
+        targetSection = ownedSections.find((ci) => ci.isPrimary) || ownedSections[0];
       }
     } else if (requestedSectionId) {
       targetSection = course.instructors.find((ci) => ci.id === requestedSectionId) || null;

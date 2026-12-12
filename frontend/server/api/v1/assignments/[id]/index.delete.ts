@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, isCourseInstructor } from '~/server/utils/db'
+import { getDb, getCourseSectionForInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, conflict } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -10,8 +10,13 @@ export default defineEventHandler((event) => {
   const idx = db.assignments.findIndex((a) => a.id === id)
   if (idx === -1) throw notFound('Assignment not found.')
   const assignment = db.assignments[idx]
-  if (!isCourseInstructor(assignment.course_id, user.id)) {
-    throw forbidden('Only an assigned course instructor can delete assignments.')
+  const ownedSection = getCourseSectionForInstructor(
+    assignment.course_id,
+    user.id,
+    assignment.section_id ?? undefined
+  )
+  if (!ownedSection || (assignment.section_id && assignment.section_id !== ownedSection.id)) {
+    throw forbidden('Access denied: this assignment belongs to another instructor section.')
   }
 
   const subCount = db.submissions.filter((s) => s.assignment_id === id).length

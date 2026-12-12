@@ -281,7 +281,7 @@ const statusOptions = [
       <div class="cards-grid">
         <CourseCard
           v-for="c in coursesStore.filtered"
-          :key="c.id"
+          :key="`${c.id}-${c.section_id || 0}`"
           :course="c"
           :show-enroll-action="auth.isStudent"
           :show-assign-action="auth.isAdmin"

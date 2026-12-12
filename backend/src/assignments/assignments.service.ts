@@ -8,6 +8,10 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { fullNameOf } from '../common/mappers';
+import {
+  enrollmentMatchesInstructorSection,
+  resolveInstructorSectionFromList,
+} from '../common/section.util';
 
 @Injectable()
 export class AssignmentsService {
@@ -28,6 +32,8 @@ export class AssignmentsService {
     return {
       id: a.id,
       course_id: a.courseId,
+      section_id: a.sectionId ?? null,
+      section_name: a.section?.sectionName ?? null,
       co_id: a.coId,
       module_id: a.moduleId,
       title: a.title,
@@ -102,8 +108,8 @@ export class AssignmentsService {
     };
   }
 
-  private async ensureStudentEnrolled(courseId: number, actor: any) {
-    if (actor.role !== 'STUDENT') return;
+  private async ensureStudentEnrolled(courseId: number, actor: any, assignmentSectionId?: number | null) {
+    if (actor.role !== 'STUDENT') return null;
     const enr = await this.prisma.enrollment.findUnique({
       where: { studentId_courseId: { studentId: actor.sub, courseId } },
     });
@@ -112,17 +118,39 @@ export class AssignmentsService {
         'You must have an APPROVED enrollment in this course to view assignments.',
       );
     }
+    if (assignmentSectionId && enr.sectionId && assignmentSectionId !== enr.sectionId) {
+      throw new ForbiddenException('This assignment belongs to a different course section.');
+    }
+    return enr;
   }
 
-  async listForCourse(courseId: number, actor: any) {
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+  async listForCourse(courseId: number, actor: any, requestedSectionId?: number) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { instructors: true },
+    });
     if (!course) throw new NotFoundException('Course not found.');
-    await this.ensureStudentEnrolled(courseId, actor);
+    const myEnr = await this.ensureStudentEnrolled(courseId, actor);
+
+    let filterSectionId: number | undefined = requestedSectionId;
+    if (actor.role === 'INSTRUCTOR') {
+      const sec = resolveInstructorSectionFromList(course.instructors, actor.sub, requestedSectionId);
+      if (!sec) {
+        throw new ForbiddenException('Access denied: you do not handle this course section.');
+      }
+      filterSectionId = sec.id;
+    } else if (actor.role === 'STUDENT' && myEnr?.sectionId) {
+      filterSectionId = myEnr.sectionId;
+    }
 
     const rows = await this.prisma.assignment.findMany({
-      where: { courseId },
+      where: {
+        courseId,
+        ...(filterSectionId ? { sectionId: filterSectionId } : {}),
+      },
       include: {
         course: true,
+        section: true,
         outcome: true,
         module: true,
         rubrics: true,
@@ -137,7 +165,8 @@ export class AssignmentsService {
     const a = await this.prisma.assignment.findUnique({
       where: { id },
       include: {
-        course: true,
+        course: { include: { instructors: true } },
+        section: true,
         outcome: true,
         module: true,
         rubrics: true,
@@ -155,38 +184,47 @@ export class AssignmentsService {
       },
     });
     if (!a) throw new NotFoundException('Assignment not found.');
-    await this.ensureStudentEnrolled(a.courseId, actor);
+    if (actor.role === 'INSTRUCTOR') {
+      const ownedSections = a.course.instructors.filter((ci) => ci.instructorId === actor.sub);
+      const allowed = a.sectionId
+        ? ownedSections.some((ci) => ci.id === a.sectionId)
+        : ownedSections.length > 0;
+      if (!allowed) {
+        throw new ForbiddenException('Access denied: this assignment belongs to another instructor’s section.');
+      }
+    }
+    await this.ensureStudentEnrolled(a.courseId, actor, a.sectionId);
     return this.mapAssignment(a, actor);
   }
 
   async upcoming(actor: any) {
-    let courseIds: number[] = [];
+    let where: any = {};
     if (actor.role === 'STUDENT') {
       const enrs = await this.prisma.enrollment.findMany({
         where: { studentId: actor.sub, enrollmentStatus: 'APPROVED' },
-        select: { courseId: true },
+        select: { courseId: true, sectionId: true },
       });
-      courseIds = enrs.map((e) => e.courseId);
+      if (enrs.length === 0) return [];
+      where = {
+        OR: enrs.map((e) =>
+          e.sectionId ? { courseId: e.courseId, sectionId: e.sectionId } : { courseId: e.courseId },
+        ),
+      };
     } else if (actor.role === 'INSTRUCTOR') {
-      const cs = await this.prisma.course.findMany({
-        where: {
-          OR: [
-            { instructorId: actor.sub },
-            { instructors: { some: { instructorId: actor.sub } } },
-          ],
-        },
+      const owned = await this.prisma.courseInstructor.findMany({
+        where: { instructorId: actor.sub },
         select: { id: true },
       });
-      courseIds = cs.map((c) => c.id);
-    } else {
-      const cs = await this.prisma.course.findMany({ select: { id: true } });
-      courseIds = cs.map((c) => c.id);
+      const secIds = owned.map((ci) => ci.id);
+      if (secIds.length === 0) return [];
+      where = { sectionId: { in: secIds } };
     }
 
     const rows = await this.prisma.assignment.findMany({
-      where: { courseId: { in: courseIds } },
+      where,
       include: {
         course: true,
+        section: true,
         outcome: true,
         submissions: actor.role === 'STUDENT' ? { where: { studentId: actor.sub } } : false,
       },
@@ -198,6 +236,8 @@ export class AssignmentsService {
       return {
         id: a.id,
         course_id: a.courseId,
+        section_id: a.sectionId ?? null,
+        section_name: a.section?.sectionName ?? null,
         course_code: a.course.courseCode,
         course_title: a.course.title,
         co_code: a.outcome.coCode,
@@ -217,11 +257,14 @@ export class AssignmentsService {
       include: { instructors: true },
     });
     if (!course) throw new NotFoundException('Course not found.');
-    const isAssigned =
-      course.instructorId === actor.sub ||
-      course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
-      throw new ForbiddenException('Only an assigned course instructor can create assignments.');
+    const requestedSectionId =
+      dto.sectionId || dto.section_id ? Number(dto.sectionId || dto.section_id) : undefined;
+    const section =
+      actor.role === 'INSTRUCTOR'
+        ? resolveInstructorSectionFromList(course.instructors, actor.sub, requestedSectionId)
+        : null;
+    if (actor.role !== 'INSTRUCTOR' || !section) {
+      throw new ForbiddenException('Only the instructor handling this section can create assignments.');
     }
 
     const title = String(dto.title || '').trim();
@@ -243,7 +286,9 @@ export class AssignmentsService {
     if (!co) throw new BadRequestException('A valid Course Outcome (co_id) belonging to this course is required.');
     if (moduleId) {
       const mod = await this.prisma.courseModule.findFirst({ where: { id: moduleId, courseId } });
-      if (!mod) throw new BadRequestException('Selected module does not belong to this course.');
+      if (!mod || (mod.sectionId && mod.sectionId !== section.id)) {
+        throw new BadRequestException('Selected module does not belong to this section.');
+      }
     }
     if (!['QUIZ', 'ACTIVITY', 'LABORATORY', 'PROJECT', 'EXAM', 'PRESENTATION'].includes(category)) {
       throw new BadRequestException('Category must be QUIZ, ACTIVITY, LABORATORY, PROJECT, EXAM, or PRESENTATION.');
@@ -274,6 +319,7 @@ export class AssignmentsService {
     const created = await this.prisma.assignment.create({
       data: {
         courseId,
+        sectionId: section.id,
         coId,
         moduleId,
         title,
@@ -296,18 +342,21 @@ export class AssignmentsService {
           }),
         },
       },
-      include: { course: true, outcome: true, module: true, rubrics: true, submissions: true },
+      include: { course: true, section: true, outcome: true, module: true, rubrics: true, submissions: true },
     });
 
     const enrolled = await this.prisma.enrollment.findMany({
       where: { courseId, enrollmentStatus: 'APPROVED' },
-      select: { studentId: true },
+      include: { section: true },
     });
+    const sectionStudentIds = enrolled
+      .filter((e) => enrollmentMatchesInstructorSection(e as any, actor.sub, section.id))
+      .map((e) => e.studentId);
     await this.notifications.createForMany(
-      enrolled.map((e) => e.studentId),
+      sectionStudentIds,
       {
         type: 'NEW_ASSIGNMENT',
-        title: `${course.courseCode}: New ${category.toLowerCase()} — ${title}`,
+        title: `${course.courseCode} (${section.sectionName}): New ${category.toLowerCase()} — ${title}`,
         subtitle: `Mapped to ${co.coCode} · Due ${new Date(dueDateStr).toLocaleDateString()}`,
         link: `/assignments/${created.id}`,
       },
@@ -321,16 +370,18 @@ export class AssignmentsService {
       where: { id },
       include: {
         course: { include: { instructors: true } },
+        section: true,
         submissions: { select: { id: true, submissionStatus: true } },
         rubrics: true,
       },
     });
     if (!existing) throw new NotFoundException('Assignment not found.');
-    const isAssigned =
-      existing.course.instructorId === actor.sub ||
-      existing.course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
-      throw new ForbiddenException('Only an assigned course instructor can edit assignments.');
+    const ownedSections = existing.course.instructors.filter((ci) => ci.instructorId === actor.sub);
+    const ownsSection = existing.sectionId
+      ? ownedSections.some((ci) => ci.id === existing.sectionId)
+      : ownedSections.length > 0;
+    if (actor.role !== 'INSTRUCTOR' || !ownsSection) {
+      throw new ForbiddenException('Only the instructor handling this section can edit this assignment.');
     }
 
     const hasGraded = existing.submissions.some((s) => s.submissionStatus === 'GRADED');
@@ -450,6 +501,7 @@ export class AssignmentsService {
         },
         include: {
           course: true,
+          section: true,
           outcome: true,
           module: true,
           rubrics: true,
@@ -470,11 +522,12 @@ export class AssignmentsService {
       },
     });
     if (!existing) throw new NotFoundException('Assignment not found.');
-    const isAssigned =
-      existing.course.instructorId === actor.sub ||
-      existing.course.instructors.some((ci) => ci.instructorId === actor.sub);
-    if (actor.role !== 'INSTRUCTOR' || !isAssigned) {
-      throw new ForbiddenException('Only an assigned course instructor can delete assignments.');
+    const ownedSections = existing.course.instructors.filter((ci) => ci.instructorId === actor.sub);
+    const ownsSection = existing.sectionId
+      ? ownedSections.some((ci) => ci.id === existing.sectionId)
+      : ownedSections.length > 0;
+    if (actor.role !== 'INSTRUCTOR' || !ownsSection) {
+      throw new ForbiddenException('Only the instructor handling this section can delete this assignment.');
     }
     if (existing.submissions.length > 0) {
       throw new ConflictException(

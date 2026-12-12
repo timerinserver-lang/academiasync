@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Course } from '~/types'
+import { useAuthStore } from '~/stores/auth'
 
 const props = defineProps<{
   course: Course
@@ -13,9 +14,28 @@ const emit = defineEmits<{
   assignInstructors: [course: Course]
 }>()
 
+const auth = useAuthStore()
 const sectionsList = computed(() => props.course.sections || props.course.instructors || [])
+const isInstructorOwnClassroom = computed(
+  () => auth.isInstructor && Boolean(props.course.my_section || props.course.section_id)
+)
+
+const courseLink = computed(() => {
+  const secId =
+    isInstructorOwnClassroom.value ||
+    props.course.enrollment_status === 'APPROVED' ||
+    props.course.enrollment_status === 'PENDING'
+      ? props.course.my_section?.id ?? props.course.section_id
+      : null
+  return secId ? `/courses/${props.course.id}?section=${secId}` : `/courses/${props.course.id}`
+})
 
 const instructorDisplay = computed(() => {
+  if (isInstructorOwnClassroom.value) {
+    const secName = props.course.my_section?.section_name || props.course.section_name
+    const name = props.course.my_section?.name || props.course.instructor_name || 'Instructor'
+    return secName ? `${name} · ${secName}` : name
+  }
   const s = props.course.enrollment_status
   if (s === 'APPROVED' || s === 'PENDING') {
     return props.course.instructor_name || 'Unassigned'
@@ -68,7 +88,7 @@ watch(
         <StatusBadge v-if="course.enrollment_status" :status="course.enrollment_status" />
       </div>
 
-      <NuxtLink :to="`/courses/${course.id}`" class="gc-title-link">
+      <NuxtLink :to="courseLink" class="gc-title-link">
         <h3 class="gc-title">{{ course.title }}</h3>
       </NuxtLink>
 
@@ -154,8 +174,8 @@ watch(
       </div>
 
       <div class="gc-actions">
-        <NuxtLink :to="`/courses/${course.id}`" class="btn btn-outline btn-sm">
-          Open Course
+        <NuxtLink :to="courseLink" class="btn btn-outline btn-sm">
+          {{ isInstructorOwnClassroom ? 'Open Classroom' : 'Open Course' }}
         </NuxtLink>
         <button
           v-if="showAssignAction"

@@ -116,6 +116,7 @@ export interface Course {
 export interface CourseModule {
   id: number
   course_id: number
+  section_id?: number | null
   title: string
   summary: string | null
   sequence_order: number
@@ -126,6 +127,7 @@ export interface CourseModule {
 export interface CourseAnnouncement {
   id: number
   course_id: number
+  section_id?: number | null
   author_id: number
   author_name?: string
   author_role?: Role
@@ -205,6 +207,7 @@ export interface CourseRosterStudent {
 export interface Assignment {
   id: number
   course_id: number
+  section_id?: number | null
   co_id: number
   module_id: number | null
   title: string

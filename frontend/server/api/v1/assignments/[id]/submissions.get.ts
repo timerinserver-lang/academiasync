@@ -2,7 +2,6 @@ import { defineEventHandler, getRouterParam } from 'h3'
 import {
   getDb,
   getUserFullName,
-  isCourseInstructor,
   getCourseSectionForInstructor,
   enrollmentMatchesInstructorSection,
 } from '~/server/utils/db'
@@ -17,13 +16,15 @@ export default defineEventHandler((event) => {
   if (!assignment) throw notFound('Assignment not found.')
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
-  if (user.role === 'INSTRUCTOR' && (!course || !isCourseInstructor(course.id, user.id))) {
-    throw forbidden('You can only view submissions for courses you teach.')
-  }
-  const mySection =
-    user.role === 'INSTRUCTOR' && course
-      ? getCourseSectionForInstructor(course.id, user.id)
+  let mySection = null as ReturnType<typeof getCourseSectionForInstructor>
+  if (user.role === 'INSTRUCTOR') {
+    mySection = course
+      ? getCourseSectionForInstructor(course.id, user.id, assignment.section_id ?? undefined)
       : null
+    if (!mySection || (assignment.section_id && assignment.section_id !== mySection.id)) {
+      throw forbidden('Access denied: this assignment belongs to another instructor section.')
+    }
+  }
 
   return db.submissions
     .filter((s) => s.assignment_id === id)

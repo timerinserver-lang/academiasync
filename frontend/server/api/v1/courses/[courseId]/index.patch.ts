@@ -3,6 +3,7 @@ import {
   getDb,
   getUserFullName,
   getCourseInstructors,
+  formatCourseSection,
   isCourseInstructor,
   generateJoinCode,
   generateUniqueSectionJoinCode,
@@ -51,12 +52,12 @@ export default defineEventHandler(async (event) => {
   }
   if (body?.regenerate_join_code) {
     if (user.role === 'INSTRUCTOR') {
-      const mySec = getCourseSectionForInstructor(courseId, user.id)
-      if (mySec) {
-        mySec.join_code = generateUniqueSectionJoinCode()
-      } else {
-        course.join_code = generateJoinCode()
+      const requestedSectionId = body?.section_id ? Number(body.section_id) : undefined
+      const mySec = getCourseSectionForInstructor(courseId, user.id, requestedSectionId)
+      if (!mySec) {
+        throw forbidden('Access denied: this section is handled by another instructor.')
       }
+      mySec.join_code = generateUniqueSectionJoinCode()
     } else if (body?.section_id) {
       const sec = db.course_instructors.find(
         (ci) => ci.id === Number(body.section_id) && ci.course_id === courseId
@@ -71,18 +72,24 @@ export default defineEventHandler(async (event) => {
 
   const instructorProfile = db.profiles.find((p) => p.user_id === course.instructor_id)
   const sections = getCourseInstructors(course.id, user.role)
-  const mySection =
+  const requestedSectionId = body?.section_id ? Number(body.section_id) : undefined
+  const ownedSec =
     user.role === 'INSTRUCTOR'
-      ? sections.find((s) => s.instructor_id === user.id) || null
+      ? getCourseSectionForInstructor(courseId, user.id, requestedSectionId)
       : null
+  const mySection = ownedSec ? formatCourseSection(ownedSec, user.role) : null
+  const exposedSections = user.role === 'INSTRUCTOR' && mySection ? [mySection] : sections
   return {
     ...course,
     join_code: mySection?.join_code ?? course.join_code,
-    instructor_name: getUserFullName(course.instructor_id),
-    instructor_title: instructorProfile?.program_or_title || null,
-    instructor_avatar: instructorProfile?.avatar_url || null,
-    instructors: sections,
-    sections,
+    instructor_id: mySection?.instructor_id ?? course.instructor_id,
+    instructor_name: mySection?.name ?? getUserFullName(course.instructor_id),
+    instructor_title: mySection?.title ?? (instructorProfile?.program_or_title || null),
+    instructor_avatar: mySection?.avatar_url ?? (instructorProfile?.avatar_url || null),
+    instructors: exposedSections,
+    sections: exposedSections,
     my_section: mySection,
+    section_id: mySection?.id ?? null,
+    section_name: mySection?.section_name ?? null,
   }
 })

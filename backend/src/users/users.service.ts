@@ -40,40 +40,43 @@ export class UsersService {
     return users.map((u) => {
       const mapped = mapUser(u)!;
       if (u.role !== 'INSTRUCTOR') return mapped;
-      const byCourseId = new Map<
-        number,
-        {
-          course_id: number;
-          course_code: string;
-          title: string;
-          section_id?: number;
-          section_name?: string;
-          join_code?: string | null;
-          is_primary: boolean;
-        }
-      >();
-      for (const c of u.taughtCourses) {
-        byCourseId.set(c.id, {
-          course_id: c.id,
-          course_code: c.courseCode,
-          title: c.title,
-          is_primary: true,
-        });
-      }
+      const items: Array<{
+        course_id: number;
+        course_code: string;
+        title: string;
+        section_id?: number;
+        section_name?: string;
+        join_code?: string | null;
+        is_primary: boolean;
+      }> = [];
+      const seenCourseIds = new Set<number>();
       for (const ci of u.courseAssignments) {
-        byCourseId.set(ci.course.id, {
+        seenCourseIds.add(ci.course.id);
+        items.push({
           course_id: ci.course.id,
           course_code: ci.course.courseCode,
           title: ci.course.title,
           section_id: ci.id,
           section_name: ci.sectionName,
           join_code: ci.joinCode,
-          is_primary: ci.isPrimary || byCourseId.get(ci.course.id)?.is_primary || false,
+          is_primary: ci.isPrimary,
         });
+      }
+      for (const c of u.taughtCourses) {
+        if (!seenCourseIds.has(c.id)) {
+          items.push({
+            course_id: c.id,
+            course_code: c.courseCode,
+            title: c.title,
+            is_primary: true,
+          });
+        }
       }
       return {
         ...mapped,
-        assigned_courses: Array.from(byCourseId.values()).sort((a, b) => a.course_id - b.course_id),
+        assigned_courses: items.sort(
+          (a, b) => a.course_id - b.course_id || (a.section_id || 0) - (b.section_id || 0),
+        ),
       };
     });
   }
@@ -139,7 +142,7 @@ export class UsersService {
 
     for (const course of currentlyAssigned) {
       if (!courseIds.includes(course.id)) {
-        const myLink = course.instructors.find((ci) => ci.instructorId === userId);
+        const myLinks = course.instructors.filter((ci) => ci.instructorId === userId);
         const otherLinks = course.instructors.filter((ci) => ci.instructorId !== userId);
         if (otherLinks.length === 0) {
           throw new BadRequestException(
@@ -149,11 +152,11 @@ export class UsersService {
         const activeCount = course.enrollments.filter(
           (e) =>
             ['APPROVED', 'PENDING'].includes(e.enrollmentStatus) &&
-            enrollmentMatchesInstructorSection(e as any, userId, myLink?.id),
+            myLinks.some((ml) => enrollmentMatchesInstructorSection(e as any, userId, ml.id)),
         ).length;
         if (activeCount > 0) {
           throw new ConflictException(
-            `Cannot unassign from ${course.courseCode} (${myLink?.sectionName || 'assigned section'}) while ${activeCount} active/pending student(s) remain in that section. Reassign those students first.`,
+            `Cannot unassign from ${course.courseCode} (${myLinks.map((m) => m.sectionName).join(', ') || 'assigned section'}) while ${activeCount} active/pending student(s) remain in that section. Reassign those students first.`,
           );
         }
       }

@@ -1,5 +1,11 @@
 import { defineEventHandler, getRouterParam } from 'h3'
-import { getDb, getUserFullName } from '~/server/utils/db'
+import {
+  getDb,
+  getUserFullName,
+  getCourseSectionById,
+  getCourseSectionForInstructor,
+  enrollmentMatchesInstructorSection,
+} from '~/server/utils/db'
 import { requireAuth, notFound, forbidden } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
@@ -10,12 +16,32 @@ export default defineEventHandler((event) => {
   const assignment = db.assignments.find((a) => a.id === id)
   if (!assignment) throw notFound('Assignment not found.')
 
-  if (user.role === 'STUDENT') {
+  let instructorSectionId: number | null = null
+  if (user.role === 'INSTRUCTOR') {
+    const owned = getCourseSectionForInstructor(
+      assignment.course_id,
+      user.id,
+      assignment.section_id ?? undefined
+    )
+    if (!owned || (assignment.section_id && assignment.section_id !== owned.id)) {
+      throw forbidden('Access denied: this assignment belongs to another instructor section.')
+    }
+    instructorSectionId = owned.id
+  } else if (user.role === 'STUDENT') {
     const enr = db.enrollments.find(
       (e) => e.course_id === assignment.course_id && e.student_id === user.id
     )
     if (!enr || enr.enrollment_status !== 'APPROVED') {
       throw forbidden('You must have an APPROVED enrollment in this course to view this assignment.')
+    }
+    if (assignment.section_id && enr.section_id && assignment.section_id !== enr.section_id) {
+      throw forbidden('Access denied: this assignment belongs to another section.')
+    }
+    if (assignment.section_id && !enr.section_id) {
+      const sec = getCourseSectionById(assignment.course_id, assignment.section_id)
+      if (sec && !sec.is_primary) {
+        throw forbidden('Access denied: this assignment belongs to another section.')
+      }
     }
   }
 
@@ -24,6 +50,15 @@ export default defineEventHandler((event) => {
   const mod = assignment.module_id ? db.course_modules.find((m) => m.id === assignment.module_id) : null
   const rubrics = db.assignment_rubrics.filter((r) => r.assignment_id === id)
   const subs = db.submissions.filter((s) => s.assignment_id === id)
+  const visibleSubs =
+    user.role === 'INSTRUCTOR' && instructorSectionId
+      ? subs.filter((s) => {
+          const enr = db.enrollments.find(
+            (e) => e.course_id === assignment.course_id && e.student_id === s.student_id
+          )
+          return enr ? enrollmentMatchesInstructorSection(enr, user.id, instructorSectionId) : false
+        })
+      : subs
 
   const mySubRaw = user.role === 'STUDENT' ? subs.find((s) => s.student_id === user.id) || null : null
   const my_submission = mySubRaw
@@ -56,7 +91,7 @@ export default defineEventHandler((event) => {
     module_title: mod?.title || null,
     rubrics,
     my_submission,
-    submission_count: subs.length,
-    ungraded_count: subs.filter((s) => s.submission_status !== 'GRADED').length,
+    submission_count: visibleSubs.length,
+    ungraded_count: visibleSubs.filter((s) => s.submission_status !== 'GRADED').length,
   }
 })

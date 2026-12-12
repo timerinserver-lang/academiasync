@@ -1,4 +1,7 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import type {
   Role,
   VerificationStatus,
@@ -74,6 +77,7 @@ export interface DbCourseInstructor {
 export interface DbCourseModule {
   id: number
   course_id: number
+  section_id?: number | null
   title: string
   summary: string | null
   sequence_order: number
@@ -83,6 +87,7 @@ export interface DbCourseModule {
 export interface DbCourseAnnouncement {
   id: number
   course_id: number
+  section_id?: number | null
   author_id: number
   title: string
   content: string
@@ -121,6 +126,7 @@ export interface DbEnrollment {
 export interface DbAssignment {
   id: number
   course_id: number
+  section_id?: number | null
   co_id: number
   module_id: number | null
   title: string
@@ -213,7 +219,14 @@ export interface DbNotification {
   created_at: string
 }
 
+export interface PersistedUploadEntry {
+  fileName: string
+  mimeType: string
+  base64: string
+}
+
 export interface DatabaseState {
+  schema_version: number
   users: DbUser[]
   profiles: DbProfile[]
   refresh_tokens: DbRefreshToken[]
@@ -231,8 +244,11 @@ export interface DatabaseState {
   messages: DbMessage[]
   course_interventions: DbCourseIntervention[]
   notifications: DbNotification[]
+  uploaded_files?: Record<string, PersistedUploadEntry>
   seq: Record<string, number>
 }
+
+export const DB_SCHEMA_VERSION = 3
 
 export function hashPassword(plain: string): string {
   return crypto.createHash('sha256').update(`academiasync_salt::${plain}`).digest('hex')
@@ -249,6 +265,8 @@ function createInitialDb(): DatabaseState {
   const daysAgo = (d: number) => new Date(now.getTime() - d * 86400000).toISOString()
 
   return {
+    schema_version: DB_SCHEMA_VERSION,
+    uploaded_files: {},
     users: [
       {
         id: 1,
@@ -510,6 +528,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 1,
         course_id: 1,
+        section_id: 1,
         title: 'Module 1: System Architecture & 3NF Schema Design',
         summary: 'Entity-Relationship Diagrams, normalization rules, and RESTful API contract design.',
         sequence_order: 1,
@@ -518,6 +537,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 2,
         course_id: 1,
+        section_id: 1,
         title: 'Module 2: Authentication, JWT & Role-Based Access Control',
         summary: 'Stateless JWT access tokens, refresh token rotation, and multi-role guard enforcement.',
         sequence_order: 2,
@@ -526,6 +546,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 3,
         course_id: 1,
+        section_id: 1,
         title: 'Module 3: Component Systems, Pinia State & OBE Analytics',
         summary: 'Reusable Vue 3/Nuxt 3 components, Pinia store architecture, and CO attainment dashboards.',
         sequence_order: 3,
@@ -534,6 +555,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 4,
         course_id: 2,
+        section_id: 3,
         title: 'Module 1 (Weeks 2–7): SQL Joins, Subqueries & Normalization (CO1)',
         summary:
           'Basic SQL & Joins review, subqueries across clauses, and 1NF/2NF/3NF/BCNF normalization with real-world case studies.',
@@ -543,6 +565,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 5,
         course_id: 3,
+        section_id: 4,
         title: 'Module 1: Computing Architecture & Ethics',
         summary: 'Overview of hardware/software layers and Philippine Data Privacy Act (RA 10173).',
         sequence_order: 1,
@@ -551,6 +574,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 6,
         course_id: 2,
+        section_id: 3,
         title: 'Module 2 (Weeks 8–12): Views, Indexing, Functions, Procedures & Triggers (CO2)',
         summary:
           'Controlled data access via database views, B-tree/hash indexing performance, custom SQL functions, stored procedures with error handling, and triggers.',
@@ -560,10 +584,20 @@ function createInitialDb(): DatabaseState {
       {
         id: 7,
         course_id: 2,
+        section_id: 3,
         title: 'Module 3 (Weeks 13–16): RBAC Security, Backup & Recovery, Architectures & NoSQL (CO3)',
         summary:
           'CIA triad, PostgreSQL roles & privileges, backup/recovery strategies, distributed & cloud DBMS architectures, and non-structured/graph databases.',
         sequence_order: 3,
+        is_published: true,
+      },
+      {
+        id: 8,
+        course_id: 1,
+        section_id: 2,
+        title: 'Module 1 (Section B): Schema Normalization & API Contracts',
+        summary: 'Dedicated Section B learning guide covering 3NF design, REST contracts, and CO1-CO3 OBE expectations.',
+        sequence_order: 1,
         is_published: true,
       },
     ],
@@ -571,6 +605,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 1,
         course_id: 1,
+        section_id: 1,
         author_id: 2,
         title: 'Final Project Rubric & Course Outcome Alignment Published',
         content:
@@ -582,6 +617,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 2,
         course_id: 1,
+        section_id: 1,
         author_id: 2,
         title: 'Lab 3 Resubmission Window Open for Returned Work',
         content:
@@ -593,6 +629,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 3,
         course_id: 2,
+        section_id: 3,
         author_id: 5,
         title: 'ERD Normalization Workshop Materials Ready',
         content:
@@ -600,6 +637,18 @@ function createInitialDb(): DatabaseState {
         is_pinned: true,
         created_at: daysAgo(3),
         updated_at: daysAgo(3),
+      },
+      {
+        id: 4,
+        course_id: 1,
+        section_id: 2,
+        author_id: 5,
+        title: 'Welcome to ITE-18 Section B (Maria Lopez)',
+        content:
+          'All Section B activities map directly to the shared ITE-18 Course Outcomes (CO1–CO3). Please submit Section B outputs only in this classroom.',
+        is_pinned: true,
+        created_at: daysAgo(4),
+        updated_at: daysAgo(4),
       },
     ],
     course_outcomes: [
@@ -761,6 +810,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 501,
         course_id: 1,
+        section_id: 1,
         co_id: 1,
         module_id: 1,
         title: 'Lab 1: 3NF Database ERD & REST API Contract',
@@ -776,6 +826,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 502,
         course_id: 1,
+        section_id: 1,
         co_id: 2,
         module_id: 2,
         title: 'Lab 2: JWT Authentication & Three-Role RBAC Guards',
@@ -791,6 +842,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 503,
         course_id: 1,
+        section_id: 1,
         co_id: 3,
         module_id: 3,
         title: 'Final Project: Interactive OBE Academic Portal',
@@ -806,6 +858,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 504,
         course_id: 2,
+        section_id: 3,
         co_id: 4,
         module_id: 4,
         title: 'Activity Sheet #1: Basic SQL Joins & Aggregate Functions',
@@ -821,6 +874,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 505,
         course_id: 3,
+        section_id: 4,
         co_id: 6,
         module_id: 5,
         title: 'Quiz 1: Data Privacy Act (RA 10173) Compliance',
@@ -836,6 +890,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 506,
         course_id: 2,
+        section_id: 3,
         co_id: 4,
         module_id: 4,
         title: 'Midterm Written Exam (CO1 Component)',
@@ -851,6 +906,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 507,
         course_id: 2,
+        section_id: 3,
         co_id: 4,
         module_id: 4,
         title: 'MCO1 Technical Paper & Presentation: Organization DB Model',
@@ -866,6 +922,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 508,
         course_id: 2,
+        section_id: 3,
         co_id: 5,
         module_id: 6,
         title: 'Activity Sheet #4: Database Views, Indexing & Functions',
@@ -881,6 +938,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 509,
         course_id: 2,
+        section_id: 3,
         co_id: 5,
         module_id: 6,
         title: 'MCO2 Technical Paper: Stored Procedures & Triggers Implementation',
@@ -896,6 +954,7 @@ function createInitialDb(): DatabaseState {
       {
         id: 510,
         course_id: 2,
+        section_id: 3,
         co_id: 8,
         module_id: 7,
         title: 'MCO3 Technical Paper: RBAC Security, Backup/Recovery & NoSQL',
@@ -907,6 +966,38 @@ function createInitialDb(): DatabaseState {
         passing_score: 60,
         weight_percentage: 100.0,
         due_date: daysFromNow(14),
+      },
+      {
+        id: 511,
+        course_id: 1,
+        section_id: 2,
+        co_id: 1,
+        module_id: 8,
+        title: 'Section B Lab 1: Relational ER Diagram & REST Contract',
+        description:
+          'Design a normalized schema and OpenAPI specification tailored for ITE-18 Section B.',
+        category: 'LABORATORY',
+        domain_tag: 'C/P',
+        max_score: 100,
+        passing_score: 60,
+        weight_percentage: 100.0,
+        due_date: daysFromNow(6),
+      },
+      {
+        id: 512,
+        course_id: 1,
+        section_id: 2,
+        co_id: 2,
+        module_id: 8,
+        title: 'Section B Lab 2: RBAC & Token Security Workshop',
+        description:
+          'Implement role-based endpoint protection and audit logging for Section B.',
+        category: 'LABORATORY',
+        domain_tag: 'C/P',
+        max_score: 50,
+        passing_score: 30,
+        weight_percentage: 100.0,
+        due_date: daysFromNow(11),
       },
     ],
     assignment_rubrics: [
@@ -1035,6 +1126,38 @@ function createInitialDb(): DatabaseState {
         criterion_desc: 'Tested backup/restore script and justified NoSQL/Graph data model.',
         max_points: 60,
         weight_pct: 60,
+      },
+      {
+        id: 16,
+        assignment_id: 511,
+        criterion_title: 'ER Schema & Normalization',
+        criterion_desc: 'Complete 3NF schema with clear key integrity.',
+        max_points: 60,
+        weight_pct: 60,
+      },
+      {
+        id: 17,
+        assignment_id: 511,
+        criterion_title: 'REST Endpoint Specification',
+        criterion_desc: 'Consistent OpenAPI endpoints and DTO schemas.',
+        max_points: 40,
+        weight_pct: 40,
+      },
+      {
+        id: 18,
+        assignment_id: 512,
+        criterion_title: 'Role Guard Coverage',
+        criterion_desc: 'Strict RBAC and section ownership validation.',
+        max_points: 30,
+        weight_pct: 60,
+      },
+      {
+        id: 19,
+        assignment_id: 512,
+        criterion_title: 'Token Handling & Documentation',
+        criterion_desc: 'Secure refresh revocation and clear documentation.',
+        max_points: 20,
+        weight_pct: 40,
       },
     ],
     submissions: [
@@ -1432,12 +1555,12 @@ function createInitialDb(): DatabaseState {
       refresh_tokens: 1,
       courses: 4,
       course_instructors: 5,
-      course_modules: 7,
-      course_announcements: 3,
+      course_modules: 8,
+      course_announcements: 4,
       course_outcomes: 8,
       enrollments: 7,
-      assignments: 510,
-      assignment_rubrics: 15,
+      assignments: 512,
+      assignment_rubrics: 19,
       submissions: 907,
       submission_attachments: 5,
       submission_histories: 14,
@@ -1448,8 +1571,148 @@ function createInitialDb(): DatabaseState {
   }
 }
 
-// Singleton in-memory database across Nitro hot-reloads
-const globalForDb = globalThis as unknown as { __academiasyncDb?: DatabaseState }
+// Singleton in-memory database across Nitro hot-reloads + Supabase/disk persistence
+const globalForDb = globalThis as unknown as {
+  __academiasyncDb?: DatabaseState
+  __academiasyncHydratePromise?: Promise<DatabaseState> | null
+}
+
+function getSupabasePersistenceConfig() {
+  const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '')
+  const key = String(process.env.SUPABASE_PUBLISHABLE_KEY || '').trim()
+  const secret = String(process.env.ACADEMIA_STATE_SECRET || '').trim()
+  if (url && key && secret) return { url, key, secret }
+  return null
+}
+
+function resolveLocalDbPath(): string {
+  if (process.env.ACADEMIA_LOCAL_DB_PATH) {
+    return path.resolve(process.env.ACADEMIA_LOCAL_DB_PATH)
+  }
+  const preferredDir = path.resolve(process.cwd(), '.data')
+  try {
+    fs.mkdirSync(preferredDir, { recursive: true })
+    return path.join(preferredDir, 'academiasync-db.json')
+  } catch {
+    const tmpDir = path.resolve(os.tmpdir(), 'academiasync-data')
+    fs.mkdirSync(tmpDir, { recursive: true })
+    return path.join(tmpDir, 'academiasync-db.json')
+  }
+}
+
+export async function persistDb(): Promise<void> {
+  const db = getDb()
+  db.schema_version = DB_SCHEMA_VERSION
+  const supa = getSupabasePersistenceConfig()
+  if (supa) {
+    const resp = await fetch(`${supa.url}/rest/v1/rpc/academiasync_put_state`, {
+      method: 'POST',
+      headers: {
+        apikey: supa.key,
+        Authorization: `Bearer ${supa.key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        p_secret: supa.secret,
+        p_schema_version: DB_SCHEMA_VERSION,
+        p_state: db,
+      }),
+    })
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '')
+      console.error(`[academiasync] Failed to persist state to Supabase (${resp.status}): ${errText}`)
+    }
+    return
+  }
+
+  try {
+    const filePath = resolveLocalDbPath()
+    const tmpPath = `${filePath}.${process.pid}.tmp`
+    fs.writeFileSync(tmpPath, JSON.stringify(db), 'utf8')
+    fs.renameSync(tmpPath, filePath)
+  } catch (err) {
+    console.error('[academiasync] Failed to persist local DB file:', err)
+  }
+}
+
+export async function hydrateDb(): Promise<DatabaseState> {
+  if (globalForDb.__academiasyncHydratePromise) {
+    return globalForDb.__academiasyncHydratePromise
+  }
+
+  globalForDb.__academiasyncHydratePromise = (async () => {
+    const supa = getSupabasePersistenceConfig()
+    if (supa) {
+      try {
+        const resp = await fetch(`${supa.url}/rest/v1/rpc/academiasync_get_state`, {
+          method: 'POST',
+          headers: {
+            apikey: supa.key,
+            Authorization: `Bearer ${supa.key}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ p_secret: supa.secret }),
+        })
+        if (resp.ok) {
+          const data: any = await resp.json().catch(() => null)
+          const loadedState = data?.state
+          if (
+            loadedState &&
+            typeof loadedState === 'object' &&
+            Number(data?.schema_version ?? loadedState.schema_version ?? 0) === DB_SCHEMA_VERSION &&
+            Array.isArray(loadedState.users) &&
+            Array.isArray(loadedState.courses)
+          ) {
+            globalForDb.__academiasyncDb = loadedState as DatabaseState
+            return globalForDb.__academiasyncDb
+          }
+          // Missing row or older schema_version: seed cleanly and persist to Supabase
+          globalForDb.__academiasyncDb = createInitialDb()
+          await persistDb()
+          return globalForDb.__academiasyncDb
+        }
+        const errText = await resp.text().catch(() => '')
+        console.error(`[academiasync] Failed to hydrate from Supabase (${resp.status}): ${errText}`)
+      } catch (err) {
+        console.error('[academiasync] Error hydrating from Supabase:', err)
+      }
+      if (!globalForDb.__academiasyncDb) {
+        globalForDb.__academiasyncDb = createInitialDb()
+      }
+      return globalForDb.__academiasyncDb
+    }
+
+    // Local disk persistence fallback when Supabase env vars are not configured
+    try {
+      const filePath = resolveLocalDbPath()
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8')
+        const parsed = JSON.parse(raw)
+        if (
+          parsed &&
+          Number(parsed.schema_version ?? 0) === DB_SCHEMA_VERSION &&
+          Array.isArray(parsed.users) &&
+          Array.isArray(parsed.courses)
+        ) {
+          globalForDb.__academiasyncDb = parsed as DatabaseState
+          return globalForDb.__academiasyncDb
+        }
+      }
+    } catch (err) {
+      console.error('[academiasync] Failed to read local DB file:', err)
+    }
+
+    if (!globalForDb.__academiasyncDb) {
+      globalForDb.__academiasyncDb = createInitialDb()
+      await persistDb()
+    }
+    return globalForDb.__academiasyncDb
+  })().finally(() => {
+    globalForDb.__academiasyncHydratePromise = null
+  })
+
+  return globalForDb.__academiasyncHydratePromise
+}
 
 export function getDb(): DatabaseState {
   if (!globalForDb.__academiasyncDb) {
@@ -1528,13 +1791,39 @@ export function nextAvailableSectionName(existingNames: Iterable<string>): strin
   return `Section ${n}`
 }
 
-export function getCourseSectionForInstructor(courseId: number, instructorId: number) {
+export function getCourseSectionById(courseId: number, sectionId: number) {
   const db = getDb()
   return (
     db.course_instructors.find(
-      (ci) => ci.course_id === courseId && ci.instructor_id === instructorId
+      (ci) => ci.id === sectionId && ci.course_id === courseId
     ) || null
   )
+}
+
+export function getInstructorSectionsForCourse(courseId: number, instructorId: number) {
+  const db = getDb()
+  return db.course_instructors
+    .filter((ci) => ci.course_id === courseId && ci.instructor_id === instructorId)
+    .sort((a, b) => (a.is_primary === b.is_primary ? a.id - b.id : a.is_primary ? -1 : 1))
+}
+
+export function getCourseSectionForInstructor(
+  courseId: number,
+  instructorId: number,
+  requestedSectionId?: number | null
+) {
+  const db = getDb()
+  if (requestedSectionId) {
+    return (
+      db.course_instructors.find(
+        (ci) =>
+          ci.id === requestedSectionId &&
+          ci.course_id === courseId &&
+          ci.instructor_id === instructorId
+      ) || null
+    )
+  }
+  return getInstructorSectionsForCourse(courseId, instructorId)[0] || null
 }
 
 export function enrollmentMatchesInstructorSection(
@@ -1543,12 +1832,42 @@ export function enrollmentMatchesInstructorSection(
   sectionId?: number | null
 ): boolean {
   const db = getDb()
+  if (sectionId) {
+    if (enrollment.section_id) return enrollment.section_id === sectionId
+    const sec = db.course_instructors.find((ci) => ci.id === sectionId)
+    return Boolean(sec && sec.instructor_id === instructorId && enrollment.faculty_in_charge_id === instructorId)
+  }
   if (enrollment.section_id) {
     const sec = db.course_instructors.find((ci) => ci.id === enrollment.section_id)
     if (sec) return sec.instructor_id === instructorId
-    if (sectionId) return enrollment.section_id === sectionId
   }
   return enrollment.faculty_in_charge_id === instructorId
+}
+
+export function formatCourseSection(ci: DbCourseInstructor, viewerRole?: Role) {
+  const db = getDb()
+  const u = db.users.find((x) => x.id === ci.instructor_id)
+  const p = db.profiles.find((x) => x.user_id === ci.instructor_id)
+  const courseEnrollments = db.enrollments.filter((e) => e.course_id === ci.course_id)
+  const matching = courseEnrollments.filter((e) =>
+    enrollmentMatchesInstructorSection(e, ci.instructor_id, ci.id)
+  )
+  return {
+    id: ci.id,
+    course_id: ci.course_id,
+    instructor_id: ci.instructor_id,
+    section_name: ci.section_name || 'Section A',
+    ...(viewerRole !== 'STUDENT' ? { join_code: ci.join_code } : {}),
+    enrolled_count: matching.filter((e) => e.enrollment_status === 'APPROVED').length,
+    pending_count: matching.filter((e) => e.enrollment_status === 'PENDING').length,
+    name: getUserFullName(ci.instructor_id),
+    email: u?.email || '',
+    institutional_id: p?.institutional_id || null,
+    title: p?.program_or_title || null,
+    avatar_url: p?.avatar_url || null,
+    is_primary: ci.is_primary,
+    assigned_at: ci.assigned_at,
+  }
 }
 
 export function createNotification(
@@ -1589,38 +1908,13 @@ export function getUserFullName(userId: number): string {
 
 export function getCourseInstructors(courseId: number, viewerRole?: Role) {
   const db = getDb()
-  const courseEnrollments = db.enrollments.filter((e) => e.course_id === courseId)
   const rows = db.course_instructors
     .filter((ci) => ci.course_id === courseId)
     .sort((a, b) => (a.is_primary === b.is_primary ? a.id - b.id : a.is_primary ? -1 : 1))
-  return rows.map((ci) => {
-    const u = db.users.find((x) => x.id === ci.instructor_id)
-    const p = db.profiles.find((x) => x.user_id === ci.instructor_id)
-    const matching = courseEnrollments.filter((e) =>
-      enrollmentMatchesInstructorSection(e, ci.instructor_id, ci.id)
-    )
-    return {
-      id: ci.id,
-      course_id: ci.course_id,
-      instructor_id: ci.instructor_id,
-      section_name: ci.section_name || 'Section A',
-      ...(viewerRole !== 'STUDENT' ? { join_code: ci.join_code } : {}),
-      enrolled_count: matching.filter((e) => e.enrollment_status === 'APPROVED').length,
-      pending_count: matching.filter((e) => e.enrollment_status === 'PENDING').length,
-      name: getUserFullName(ci.instructor_id),
-      email: u?.email || '',
-      institutional_id: p?.institutional_id || null,
-      title: p?.program_or_title || null,
-      avatar_url: p?.avatar_url || null,
-      is_primary: ci.is_primary,
-      assigned_at: ci.assigned_at,
-    }
-  })
+  return rows.map((ci) => formatCourseSection(ci, viewerRole))
 }
 
 export function isCourseInstructor(courseId: number, userId: number): boolean {
   const db = getDb()
-  const course = db.courses.find((c) => c.id === courseId)
-  if (course?.instructor_id === userId) return true
   return db.course_instructors.some((ci) => ci.course_id === courseId && ci.instructor_id === userId)
 }

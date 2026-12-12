@@ -40,15 +40,20 @@ export default defineEventHandler(async (event) => {
     (e) => e.id === enrollment_id && e.course_id === courseId && e.enrollment_status === 'APPROVED'
   )
   if (!enr) throw notFound('Approved enrollment not found in this course.')
-  const mySection = getCourseSectionForInstructor(courseId, user.id)
-  if (!enrollmentMatchesInstructorSection(enr, user.id, mySection?.id)) {
+  const mySection = getCourseSectionForInstructor(courseId, user.id, enr.section_id)
+  if (!mySection || !enrollmentMatchesInstructorSection(enr, user.id, mySection.id)) {
     throw forbidden('You can only record interventions for students in your own section.')
   }
 
   const co = db.course_outcomes.find((c) => c.id === co_id && c.course_id === courseId)
   if (!co) throw notFound('Course Outcome not found in this course.')
 
-  const coAssigns = db.assignments.filter((a) => a.course_id === courseId && a.co_id === co_id)
+  const coAssigns = db.assignments.filter(
+    (a) =>
+      a.course_id === courseId &&
+      a.co_id === co_id &&
+      (a.section_id === mySection.id || (!a.section_id && mySection.is_primary))
+  )
   const originalScore = computeWeightedCoScore(
     coAssigns.map((a) => {
       const sub = db.submissions.find((s) => s.assignment_id === a.id && s.student_id === enr.student_id)

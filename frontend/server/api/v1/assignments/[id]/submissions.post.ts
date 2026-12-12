@@ -1,5 +1,5 @@
 import { defineEventHandler, getHeader, getRouterParam, readBody, readMultipartFormData } from 'h3'
-import { getDb, nextId, getUserFullName } from '~/server/utils/db'
+import { getDb, nextId, getUserFullName, getCourseSectionById } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 import { saveUploadedFile } from '~/server/utils/uploads'
 
@@ -19,6 +19,17 @@ export default defineEventHandler(async (event) => {
   )
   if (!enrollment) {
     throw forbidden('You must have an APPROVED enrollment in this course to submit coursework.')
+  }
+  if (assignment.section_id) {
+    if (enrollment.section_id && assignment.section_id !== enrollment.section_id) {
+      throw forbidden('Access denied: this assignment belongs to another section.')
+    }
+    if (!enrollment.section_id) {
+      const sec = getCourseSectionById(assignment.course_id, assignment.section_id)
+      if (sec && !sec.is_primary) {
+        throw forbidden('Access denied: this assignment belongs to another section.')
+      }
+    }
   }
 
   const existing = db.submissions.find(

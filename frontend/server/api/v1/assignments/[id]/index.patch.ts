@@ -1,5 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody } from 'h3'
-import { getDb, nextId, isCourseInstructor } from '~/server/utils/db'
+import { getDb, nextId, getCourseSectionForInstructor } from '~/server/utils/db'
 import { requireAuth, notFound, forbidden, badRequest, conflict } from '~/server/utils/auth'
 import type { AssignmentCategory } from '~/types'
 
@@ -10,8 +10,13 @@ export default defineEventHandler(async (event) => {
 
   const assignment = db.assignments.find((a) => a.id === id)
   if (!assignment) throw notFound('Assignment not found.')
-  if (!isCourseInstructor(assignment.course_id, user.id)) {
-    throw forbidden('Only an assigned course instructor can edit assignments.')
+  const ownedSection = getCourseSectionForInstructor(
+    assignment.course_id,
+    user.id,
+    assignment.section_id ?? undefined
+  )
+  if (!ownedSection || (assignment.section_id && assignment.section_id !== ownedSection.id)) {
+    throw forbidden('Access denied: this assignment belongs to another instructor section.')
   }
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
@@ -31,11 +36,13 @@ export default defineEventHandler(async (event) => {
   let module_id = assignment.module_id
   if (body?.module_id !== undefined) {
     module_id = body.module_id ? Number(body.module_id) : null
-    if (
-      module_id &&
-      !db.course_modules.some((m) => m.id === module_id && m.course_id === assignment.course_id)
-    ) {
-      throw badRequest('Selected module does not belong to this course.')
+    if (module_id) {
+      const mod = db.course_modules.find(
+        (m) => m.id === module_id && m.course_id === assignment.course_id
+      )
+      if (!mod || (mod.section_id && mod.section_id !== ownedSection.id)) {
+        throw badRequest('Selected module does not belong to your section in this course.')
+      }
     }
   }
 

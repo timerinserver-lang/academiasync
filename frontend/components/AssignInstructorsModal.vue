@@ -13,15 +13,23 @@ const { request } = useApi()
 const coursesStore = useCoursesStore()
 const toast = useToast()
 
+interface EditableSectionRow {
+  key: string
+  id?: number
+  section_name: string
+  instructor_id: number
+  join_code?: string | null
+  enrolled_count?: number
+  pending_count?: number
+  is_primary: boolean
+}
+
 const allInstructors = ref<User[]>([])
-const searchQuery = ref('')
-const selectedIds = ref<number[]>([])
-const primaryId = ref<number>(0)
-const sectionNames = ref<Record<number, string>>({})
-const sectionJoinCodes = ref<Record<number, string | null>>({})
+const sectionRows = ref<EditableSectionRow[]>([])
 const loadingInstructors = ref(false)
 const busy = ref(false)
 const errors = ref<string[]>([])
+let rowCounter = 1
 
 function nextAutoSectionName(used: Iterable<string>): string {
   const taken = new Set(Array.from(used, (s) => s.trim().toLowerCase()).filter(Boolean))
@@ -36,10 +44,7 @@ function nextAutoSectionName(used: Iterable<string>): string {
 
 function syncFromCourse() {
   if (!props.course) {
-    selectedIds.value = []
-    primaryId.value = 0
-    sectionNames.value = {}
-    sectionJoinCodes.value = {}
+    sectionRows.value = []
     return
   }
   const fresh =
@@ -48,26 +53,33 @@ function syncFromCourse() {
       : coursesStore.courses.find((c) => c.id === props.course?.id) || props.course
 
   const currentLinks = fresh.sections || fresh.instructors || []
-  const namesMap: Record<number, string> = {}
-  const codesMap: Record<number, string | null> = {}
   if (currentLinks.length > 0) {
-    selectedIds.value = currentLinks.map((i) => i.instructor_id)
-    const primary = currentLinks.find((i) => i.is_primary) || currentLinks[0]
-    primaryId.value = primary?.instructor_id || fresh.instructor_id
-    currentLinks.forEach((i, idx) => {
-      namesMap[i.instructor_id] = i.section_name || `Section ${String.fromCharCode(65 + idx)}`
-      codesMap[i.instructor_id] = i.join_code ?? null
-    })
+    const hasPrimary = currentLinks.some((i) => i.is_primary)
+    sectionRows.value = currentLinks.map((i, idx) => ({
+      key: `sec-${i.id || rowCounter++}`,
+      id: i.id,
+      section_name: i.section_name || `Section ${String.fromCharCode(65 + idx)}`,
+      instructor_id: i.instructor_id,
+      join_code: i.join_code ?? null,
+      enrolled_count: i.enrolled_count ?? 0,
+      pending_count: i.pending_count ?? 0,
+      is_primary: hasPrimary ? Boolean(i.is_primary) : idx === 0,
+    }))
   } else if (fresh.instructor_id) {
-    selectedIds.value = [fresh.instructor_id]
-    primaryId.value = fresh.instructor_id
-    namesMap[fresh.instructor_id] = 'Section A'
+    sectionRows.value = [
+      {
+        key: `sec-new-${rowCounter++}`,
+        section_name: 'Section A',
+        instructor_id: fresh.instructor_id,
+        join_code: fresh.join_code ?? null,
+        enrolled_count: 0,
+        pending_count: 0,
+        is_primary: true,
+      },
+    ]
   } else {
-    selectedIds.value = []
-    primaryId.value = 0
+    sectionRows.value = []
   }
-  sectionNames.value = namesMap
-  sectionJoinCodes.value = codesMap
 }
 
 watch(
@@ -75,11 +87,13 @@ watch(
   async (val) => {
     if (val) {
       errors.value = []
-      searchQuery.value = ''
       syncFromCourse()
       loadingInstructors.value = true
       try {
         allInstructors.value = await request<User[]>('/users', { query: { role: 'INSTRUCTOR' } })
+        if (sectionRows.value.length === 0 && activeInstructors.value.length > 0) {
+          addSectionRow()
+        }
       } catch (err) {
         errors.value = extractApiError(err)
       } finally {
@@ -89,95 +103,97 @@ watch(
   }
 )
 
-const filteredInstructors = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  return allInstructors.value.filter((u) => {
-    if (!u.is_active) return false
-    if (!q) return true
-    const fullName = `${u.profile.first_name} ${u.profile.last_name}`.toLowerCase()
-    return (
-      fullName.includes(q) ||
-      u.email.toLowerCase().includes(q) ||
-      (u.profile.institutional_id || '').toLowerCase().includes(q) ||
-      (u.profile.department || '').toLowerCase().includes(q) ||
-      (u.profile.program_or_title || '').toLowerCase().includes(q)
-    )
-  })
-})
+const activeInstructors = computed(() => allInstructors.value.filter((u) => u.is_active))
 
-function isSelected(id: number): boolean {
-  return selectedIds.value.includes(id)
+function activeRosterCount(row: EditableSectionRow): number {
+  return (row.enrolled_count || 0) + (row.pending_count || 0)
 }
 
-function toggleInstructor(id: number) {
-  if (isSelected(id)) {
-    if (selectedIds.value.length <= 1) {
-      errors.value = ['Every course must have at least one assigned instructor.']
-      return
-    }
-    errors.value = []
-    selectedIds.value = selectedIds.value.filter((x) => x !== id)
-    if (primaryId.value === id) {
-      primaryId.value = selectedIds.value[0] || 0
-    }
-  } else {
-    errors.value = []
-    const used = selectedIds.value.map((sid) => sectionNames.value[sid] || '')
-    selectedIds.value = [...selectedIds.value, id]
-    if (!sectionNames.value[id]?.trim()) {
-      sectionNames.value = {
-        ...sectionNames.value,
-        [id]: nextAutoSectionName(used),
-      }
-    }
-    if (!primaryId.value) {
-      primaryId.value = id
-    }
+function addSectionRow() {
+  const defaultInstructor = activeInstructors.value[0]?.id || props.course?.instructor_id || 0
+  if (!defaultInstructor) {
+    errors.value = ['No active instructors are available to assign to a new section.']
+    return
   }
+  const nextName = nextAutoSectionName(sectionRows.value.map((r) => r.section_name))
+  sectionRows.value = [
+    ...sectionRows.value,
+    {
+      key: `sec-new-${rowCounter++}`,
+      section_name: nextName,
+      instructor_id: defaultInstructor,
+      join_code: null,
+      enrolled_count: 0,
+      pending_count: 0,
+      is_primary: sectionRows.value.length === 0,
+    },
+  ]
+  errors.value = []
 }
 
-function setPrimary(id: number) {
-  if (!isSelected(id)) {
-    const used = selectedIds.value.map((sid) => sectionNames.value[sid] || '')
-    selectedIds.value = [...selectedIds.value, id]
-    if (!sectionNames.value[id]?.trim()) {
-      sectionNames.value = {
-        ...sectionNames.value,
-        [id]: nextAutoSectionName(used),
-      }
-    }
+function removeSectionRow(row: EditableSectionRow) {
+  if (sectionRows.value.length <= 1) {
+    errors.value = ['Every course must have at least one section with an assigned instructor.']
+    return
   }
-  primaryId.value = id
+  if (activeRosterCount(row) > 0) {
+    errors.value = [
+      `Cannot remove "${row.section_name}" while ${activeRosterCount(row)} active/pending student(s) are assigned to it. Reassign those students first.`,
+    ]
+    return
+  }
+  errors.value = []
+  const next = sectionRows.value.filter((r) => r.key !== row.key)
+  if (!next.some((r) => r.is_primary) && next.length > 0) {
+    next[0].is_primary = true
+  }
+  sectionRows.value = next
+}
+
+function setPrimaryRow(rowKey: string) {
+  sectionRows.value = sectionRows.value.map((r) => ({
+    ...r,
+    is_primary: r.key === rowKey,
+  }))
   errors.value = []
 }
 
 async function handleSave() {
-  if (!props.course || selectedIds.value.length === 0) {
-    errors.value = ['Select at least one instructor to assign to this course.']
+  if (!props.course || sectionRows.value.length === 0) {
+    errors.value = ['Add at least one section with an assigned instructor.']
     return
   }
   const seen = new Set<string>()
-  const assignments: { instructor_id: number; section_name: string; is_primary: boolean }[] = []
-  const resolvedPrimary = selectedIds.value.includes(primaryId.value)
-    ? primaryId.value
-    : selectedIds.value[0]
+  const sectionsPayload: {
+    id?: number
+    section_name: string
+    instructor_id: number
+    is_primary: boolean
+  }[] = []
+  const hasPrimary = sectionRows.value.some((r) => r.is_primary)
 
-  for (const id of selectedIds.value) {
-    const name = (sectionNames.value[id] || '').trim()
+  for (let i = 0; i < sectionRows.value.length; i++) {
+    const r = sectionRows.value[i]
+    const name = r.section_name.trim()
     if (!name) {
-      errors.value = ['Each assigned instructor must have a Section Name (e.g. Section A).']
+      errors.value = ['Every section must have a Section Name (e.g. Section A).']
+      return
+    }
+    if (!r.instructor_id) {
+      errors.value = [`Section "${name}" must have an assigned instructor.`]
       return
     }
     const key = name.toLowerCase()
     if (seen.has(key)) {
-      errors.value = [`Duplicate section name "${name}". Each instructor handles a distinct section.`]
+      errors.value = [`Duplicate section name "${name}". Each section in a course must be unique.`]
       return
     }
     seen.add(key)
-    assignments.push({
-      instructor_id: id,
+    sectionsPayload.push({
+      ...(r.id ? { id: r.id } : {}),
       section_name: name,
-      is_primary: id === resolvedPrimary,
+      instructor_id: Number(r.instructor_id),
+      is_primary: hasPrimary ? r.is_primary : i === 0,
     })
   }
 
@@ -185,12 +201,10 @@ async function handleSave() {
   busy.value = true
   try {
     await coursesStore.syncCourseInstructors(props.course.id, {
-      instructor_ids: selectedIds.value,
-      primary_instructor_id: resolvedPrimary,
-      assignments,
+      sections: sectionsPayload,
     })
     toast.success(
-      `Saved ${pluralize(selectedIds.value.length, 'section')} for ${props.course.course_code}.`
+      `Saved ${pluralize(sectionsPayload.length, 'section')} for ${props.course.course_code}.`
     )
     emit('saved')
     emit('close')
@@ -205,121 +219,124 @@ async function handleSave() {
 <template>
   <AppModal
     :open="open"
-    :title="course ? `Assign Instructors — ${course.course_code}` : 'Assign Instructors'"
-    :subtitle="course?.title"
+    :title="course ? `Manage Course Sections — ${course.course_code}` : 'Manage Course Sections'"
+    :subtitle="course ? `${course.title} · 1 Section belongs to 1 Course (shared COs, isolated Google Classroom)` : undefined"
     @close="emit('close')"
   >
     <AlertBanner v-if="errors.length" type="error" :messages="errors" />
 
-    <div class="mb-3">
-      <label for="assign-ins-search" class="form-label">Find Instructor</label>
-      <input
-        id="assign-ins-search"
-        v-model="searchQuery"
-        type="search"
-        class="form-input mt-1"
-        placeholder="Search instructor by name, ID, email, or department..."
-      />
-    </div>
-
     <LoadingState v-if="loadingInstructors" message="Loading instructors..." />
 
-    <div v-else-if="!filteredInstructors.length" class="text-sm text-muted mb-4">
-      No matching active instructors found.
-    </div>
-
-    <div v-else class="ins-list mb-4">
-      <div
-        v-for="u in filteredInstructors"
-        :key="u.id"
-        class="ins-row"
-        :class="{ 'is-selected': isSelected(u.id) }"
-      >
-        <label class="ins-check-label">
-          <input
-            type="checkbox"
-            :checked="isSelected(u.id)"
-            :disabled="busy"
-            @change="toggleInstructor(u.id)"
-          />
-          <div class="mini-av">
-            <img
-              v-if="u.profile.avatar_url"
-              :src="u.profile.avatar_url"
-              :alt="`${u.profile.first_name} ${u.profile.last_name}`"
-              class="mini-av-img"
-            />
-            <span v-else>{{ getInitials(`${u.profile.first_name} ${u.profile.last_name}`) }}</span>
-          </div>
-          <div class="ins-meta">
-            <div class="flex items-center gap-2 flex-wrap">
-              <strong class="text-sm">{{ u.profile.first_name }} {{ u.profile.last_name }}</strong>
-              <span v-if="u.profile.institutional_id" class="badge badge-slate">
-                {{ u.profile.institutional_id }}
-              </span>
-            </div>
-            <div class="text-xs text-muted">
-              {{ u.email }}
-              <template v-if="u.profile.program_or_title"> · {{ u.profile.program_or_title }}</template>
-              <template v-if="u.profile.department"> · {{ u.profile.department }}</template>
-            </div>
-          </div>
-        </label>
-
-        <div class="ins-role-ctl">
-          <div v-if="isSelected(u.id)" class="flex items-center gap-2 flex-wrap">
-            <input
-              v-model="sectionNames[u.id]"
-              type="text"
-              class="form-input form-input-xs section-input"
-              :disabled="busy"
-              maxlength="40"
-              placeholder="Section A"
-              :aria-label="`Section name for ${u.profile.first_name} ${u.profile.last_name}`"
-            />
-            <span
-              v-if="sectionJoinCodes[u.id]"
-              class="badge badge-slate font-mono"
-              title="Section join code"
-            >
-              {{ sectionJoinCodes[u.id] }}
-            </span>
-          </div>
-          <span v-if="isSelected(u.id) && primaryId === u.id" class="badge badge-brand">
-            Primary
-          </span>
-          <button
-            v-else-if="isSelected(u.id)"
-            type="button"
-            class="btn btn-outline btn-xs"
-            :disabled="busy"
-            @click="setPrimary(u.id)"
-          >
-            Set Primary
-          </button>
-          <span v-else class="text-xs text-muted">Unassigned</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="modal-footer-bar">
-      <span class="text-xs text-muted fw-600">
-        {{ pluralize(selectedIds.length, 'instructor') }} selected
-      </span>
-      <div class="flex items-center gap-2">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="emit('close')">
-          Cancel
-        </button>
+    <template v-else>
+      <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+        <p class="text-xs text-muted">
+          Each section has its own instructor, isolated roster, modules, announcements, assignments, and Join Code. Instructors cannot open other instructors’ sections.
+        </p>
         <button
           type="button"
-          class="btn btn-primary btn-sm"
-          :disabled="busy || selectedIds.length === 0"
-          @click="handleSave"
+          class="btn btn-outline btn-xs"
+          :disabled="busy || activeInstructors.length === 0"
+          @click="addSectionRow"
         >
-          {{ busy ? 'Saving...' : 'Save Instructor Assignment' }}
+          + Add Section
         </button>
       </div>
-    </div>
+
+      <div v-if="!sectionRows.length" class="text-sm text-muted mb-4">
+        No sections defined yet. Click &ldquo;+ Add Section&rdquo; to create one.
+      </div>
+
+      <div v-else class="ins-list mb-4">
+        <div
+          v-for="row in sectionRows"
+          :key="row.key"
+          class="ins-row is-selected"
+        >
+          <div class="sec-grid">
+            <div>
+              <label class="text-xs text-muted fw-600">Section Name</label>
+              <input
+                v-model="row.section_name"
+                type="text"
+                class="form-input form-input-xs mt-1"
+                :disabled="busy"
+                maxlength="40"
+                placeholder="e.g. Section A"
+                aria-label="Section Name"
+              />
+            </div>
+            <div>
+              <label class="text-xs text-muted fw-600">Assigned Instructor</label>
+              <select
+                v-model.number="row.instructor_id"
+                class="form-select form-input-xs mt-1"
+                :disabled="busy"
+                aria-label="Assigned Instructor"
+              >
+                <option
+                  v-for="ins in activeInstructors"
+                  :key="ins.id"
+                  :value="ins.id"
+                >
+                  {{ ins.profile.first_name }} {{ ins.profile.last_name }}
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div class="ins-role-ctl mt-2">
+            <span v-if="row.join_code" class="badge badge-slate font-mono" title="Section Join Code">
+              Code: {{ row.join_code }}
+            </span>
+            <span v-else class="badge badge-slate">New Join Code on Save</span>
+
+            <span class="badge badge-info">
+              {{ pluralize(activeRosterCount(row), 'student') }}
+            </span>
+
+            <span v-if="row.is_primary" class="badge badge-brand">Primary</span>
+            <button
+              v-else
+              type="button"
+              class="btn btn-outline btn-xs"
+              :disabled="busy"
+              @click="setPrimaryRow(row.key)"
+            >
+              Set Primary
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs text-danger"
+              :disabled="busy || sectionRows.length <= 1 || activeRosterCount(row) > 0"
+              :title="activeRosterCount(row) > 0 ? 'Reassign students first before removing this section' : 'Remove section'"
+              @click="removeSectionRow(row)"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer-bar">
+        <span class="text-xs text-muted fw-600">
+          {{ pluralize(sectionRows.length, 'section') }} configured
+        </span>
+        <div class="flex items-center gap-2">
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="emit('close')">
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="busy || sectionRows.length === 0"
+            @click="handleSave"
+          >
+            {{ busy ? 'Saving...' : 'Save Course Sections' }}
+          </button>
+        </div>
+      </div>
+    </template>
   </AppModal>
 </template>
 
@@ -334,15 +351,24 @@ async function handleSave() {
 }
 .ins-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  padding: 0.65rem 0.85rem;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.75rem 0.9rem;
   background: var(--bg-subtle);
   border: 1.5px solid var(--border-subtle);
   border-radius: var(--radius-md);
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+.sec-grid {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(180px, 1.5fr);
+  gap: 0.65rem;
+  width: 100%;
+}
+.form-input-xs {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.8rem;
+  min-height: 32px;
 }
 .ins-row.is-selected {
   background: var(--brand-50);

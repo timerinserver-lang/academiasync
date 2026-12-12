@@ -26,20 +26,47 @@ export default defineEventHandler((event) => {
   return list.map((u) => {
     if (u.role !== 'INSTRUCTOR') return u
     const links = db.course_instructors.filter((ci) => ci.instructor_id === u.id)
-    const assignedCourses = db.courses
-      .filter((c) => c.instructor_id === u.id || links.some((ci) => ci.course_id === c.id))
-      .map((c) => {
-        const link = links.find((ci) => ci.course_id === c.id)
+    const seenCourseIds = new Set<number>()
+    const assignedCourses: Array<{
+      course_id: number
+      course_code: string
+      title: string
+      section_id?: number
+      section_name?: string
+      join_code: string | null
+      is_primary: boolean
+    }> = links
+      .map((ci) => {
+        const course = db.courses.find((c) => c.id === ci.course_id)
+        if (!course) return null
+        seenCourseIds.add(course.id)
         return {
+          course_id: course.id,
+          course_code: course.course_code,
+          title: course.title,
+          section_id: ci.id,
+          section_name: ci.section_name,
+          join_code: ci.join_code ?? null,
+          is_primary: ci.is_primary,
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+    for (const c of db.courses) {
+      if (c.instructor_id === u.id && !seenCourseIds.has(c.id)) {
+        assignedCourses.push({
           course_id: c.id,
           course_code: c.course_code,
           title: c.title,
-          section_id: link?.id,
-          section_name: link?.section_name,
-          join_code: link?.join_code ?? null,
-          is_primary: link ? link.is_primary : c.instructor_id === u.id,
-        }
-      })
-    return { ...u, assigned_courses: assignedCourses }
+          join_code: null,
+          is_primary: true,
+        })
+      }
+    }
+    return {
+      ...u,
+      assigned_courses: assignedCourses.sort(
+        (a, b) => a.course_id - b.course_id || (a.section_id || 0) - (b.section_id || 0)
+      ),
+    }
   })
 })

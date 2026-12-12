@@ -24,9 +24,24 @@ const auth = useAuthStore()
 const coursesStore = useCoursesStore()
 const toast = useToast()
 const route = useRoute()
+const router = useRouter()
 
 const courseId = computed(() => Number(route.params.id))
+const activeSectionId = computed(() => (route.query.section ? Number(route.query.section) : null))
+const resolvedSectionId = computed(
+  () => activeSectionId.value ?? coursesStore.current?.my_section?.id ?? coursesStore.current?.section_id ?? null
+)
 const activeTab = ref<string>(String(route.query.tab || 'assignments'))
+
+function selectAdminSection(secId: number | null) {
+  const query = { ...route.query }
+  if (secId) {
+    query.section = String(secId)
+  } else {
+    delete query.section
+  }
+  router.replace({ query })
+}
 
 const tabLabels: Record<string, string> = {
   assignments: 'Assignments',
@@ -210,7 +225,7 @@ async function submitFinalGrade() {
       gradeRemarks: finalGradeModal.gradeRemarks.trim() || undefined,
     })
     if (auth.isInstructor || auth.isAdmin) {
-      await coursesStore.fetchClassCOAttainment(courseId.value).catch(() => {})
+      await coursesStore.fetchClassCOAttainment(courseId.value, resolvedSectionId.value).catch(() => {})
     }
     if (selectedStudentId.value) {
       await coursesStore.fetchCOAttainment(courseId.value, selectedStudentId.value).catch(() => {})
@@ -257,7 +272,7 @@ async function submitIntervention() {
     })
     interventionModal.open = false
     toast.success(`Intervention recorded for ${interventionModal.studentName} (${interventionModal.coCode}).`)
-    await coursesStore.fetchClassCOAttainment(courseId.value).catch(() => {})
+    await coursesStore.fetchClassCOAttainment(courseId.value, resolvedSectionId.value).catch(() => {})
     if (selectedStudentId.value) {
       await coursesStore.fetchCOAttainment(courseId.value, selectedStudentId.value).catch(() => {})
     }
@@ -313,7 +328,7 @@ const modalErr = ref<string[]>([])
 const submittingModal = ref(false)
 
 async function loadAll() {
-  await coursesStore.fetchCourse(courseId.value)
+  await coursesStore.fetchCourse(courseId.value, activeSectionId.value)
   const c = coursesStore.current
   if (c) {
     moduleForm.sequence_order = (c.modules?.length || 0) + 1
@@ -334,7 +349,7 @@ async function loadAll() {
     if (auth.isStudent && auth.user && c.enrollment_status === 'APPROVED') {
       await coursesStore.fetchCOAttainment(c.id, auth.user.id).catch(() => {})
     } else if ((auth.isInstructor || auth.isAdmin) && c.roster?.length) {
-      await coursesStore.fetchClassCOAttainment(c.id).catch(() => {})
+      await coursesStore.fetchClassCOAttainment(c.id, resolvedSectionId.value).catch(() => {})
       const firstEnrolled =
         c.roster.find((r) => r.status === 'APPROVED' && (auth.isAdmin || !r.in_other_section)) ||
         c.roster.find((r) => auth.isAdmin || !r.in_other_section)
@@ -349,7 +364,7 @@ async function loadAll() {
 }
 
 onMounted(loadAll)
-watch(courseId, loadAll)
+watch([courseId, activeSectionId], loadAll)
 
 async function onSelectStudentCO(studentId: number) {
   selectedStudentId.value = studentId
@@ -403,7 +418,10 @@ async function copyJoinCode() {
 
 async function regenerateJoinCode() {
   try {
-    await coursesStore.updateCourse(courseId.value, { regenerate_join_code: true })
+    await coursesStore.updateCourse(courseId.value, {
+      regenerate_join_code: true,
+      ...(resolvedSectionId.value ? { section_id: resolvedSectionId.value } : {}),
+    })
     toast.success(`New join code generated: ${coursesStore.current?.join_code}`)
   } catch (err) {
     toast.error(extractApiError(err)[0])
@@ -692,7 +710,10 @@ async function submitModule() {
       await coursesStore.updateModule(courseId.value, editingModuleId.value, { ...moduleForm })
       toast.success('Module updated.')
     } else {
-      await coursesStore.createModule(courseId.value, { ...moduleForm })
+      await coursesStore.createModule(courseId.value, {
+        ...moduleForm,
+        ...(resolvedSectionId.value ? { section_id: resolvedSectionId.value } : {}),
+      })
       toast.success('Course module added.')
     }
     showModuleModal.value = false
@@ -748,7 +769,10 @@ async function submitAnnouncement() {
       await coursesStore.updateAnnouncement(courseId.value, editingAnnId.value, { ...annForm })
       toast.success('Announcement updated.')
     } else {
-      await coursesStore.createAnnouncement(courseId.value, { ...annForm })
+      await coursesStore.createAnnouncement(courseId.value, {
+        ...annForm,
+        ...(resolvedSectionId.value ? { section_id: resolvedSectionId.value } : {}),
+      })
       toast.success('Announcement published.')
     }
     showAnnModal.value = false
@@ -1000,6 +1024,7 @@ async function submitAssignment() {
       ...assignmentForm,
       module_id: assignmentForm.module_id ? Number(assignmentForm.module_id) : null,
       due_date: new Date(assignmentForm.due_date).toISOString(),
+      ...(resolvedSectionId.value ? { section_id: resolvedSectionId.value } : {}),
     }
     if (editingAssignmentId.value) {
       await coursesStore.updateAssignment(editingAssignmentId.value, payload)
@@ -1089,7 +1114,15 @@ function exportMatrixCsv() {
     </nav>
 
     <SkeletonLoader v-if="coursesStore.loading && !coursesStore.current" variant="rows" :count="4" />
-    <AlertBanner v-else-if="coursesStore.error" type="error" :messages="coursesStore.error" />
+    <div v-else-if="coursesStore.error" class="card">
+      <AlertBanner type="error" :messages="coursesStore.error" />
+      <p class="text-sm text-muted mt-2">
+        Each instructor section operates as an isolated Google Classroom. You can only open sections assigned to you.
+      </p>
+      <div class="mt-3">
+        <NuxtLink to="/courses" class="btn btn-primary btn-sm">Back to My Classrooms</NuxtLink>
+      </div>
+    </div>
 
     <template v-else-if="coursesStore.current">
       <!-- Course Hero Banner -->
@@ -1172,11 +1205,26 @@ function exportMatrixCsv() {
               </div>
             </div>
             <div v-if="auth.isAdmin && courseSections.length" class="hero-sections-strip mt-3">
-              <span v-for="sec in courseSections" :key="sec.id" class="hero-section-pill">
+              <button
+                type="button"
+                class="hero-section-pill hero-section-pill-btn"
+                :class="{ 'is-active': !activeSectionId }"
+                @click="selectAdminSection(null)"
+              >
+                All Sections ({{ courseSections.length }})
+              </button>
+              <button
+                v-for="sec in courseSections"
+                :key="sec.id"
+                type="button"
+                class="hero-section-pill hero-section-pill-btn"
+                :class="{ 'is-active': activeSectionId === sec.id }"
+                @click="selectAdminSection(sec.id)"
+              >
                 <strong>{{ sec.section_name }}</strong> · {{ sec.name }}
                 <template v-if="sec.join_code"> · Code: <span class="font-mono">{{ sec.join_code }}</span></template>
                 · {{ sec.enrolled_count || 0 }} enrolled
-              </span>
+              </button>
             </div>
             <p v-if="coursesStore.current.description" class="mt-3 text-sm">
               {{ coursesStore.current.description }}
@@ -2724,5 +2772,17 @@ function exportMatrixCsv() {
   background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.hero-section-pill-btn {
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.hero-section-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.hero-section-pill-btn.is-active {
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--brand-800);
+  border-color: #ffffff;
 }
 </style>

@@ -89,12 +89,15 @@ export const useCoursesStore = defineStore('courses', () => {
     })
   }
 
-  async function fetchCourse(courseId: number) {
+  async function fetchCourse(courseId: number, sectionId?: number | null) {
     loading.value = true
     error.value = null
     try {
-      current.value = await request<CourseDetail>(`/courses/${courseId}`)
+      current.value = await request<CourseDetail>(`/courses/${courseId}`, {
+        query: sectionId ? { section_id: sectionId } : undefined,
+      })
     } catch (err) {
+      current.value = null
       error.value = extractApiError(err)[0]
     } finally {
       loading.value = false
@@ -120,9 +123,10 @@ export const useCoursesStore = defineStore('courses', () => {
     return coAttainment.value
   }
 
-  async function fetchClassCOAttainment(courseId: number) {
+  async function fetchClassCOAttainment(courseId: number, sectionId?: number | null) {
     classMatrix.value = await request<ClassCOAttainmentMatrix>(
-      `/courses/${courseId}/co-attainment-matrix`
+      `/courses/${courseId}/co-attainment-matrix`,
+      { query: sectionId ? { section_id: sectionId } : undefined }
     )
     return classMatrix.value
   }
@@ -159,7 +163,9 @@ export const useCoursesStore = defineStore('courses', () => {
       body: payload,
     })
     await fetchCourses()
-    if (current.value?.id === courseId) await fetchCourse(courseId)
+    if (current.value?.id === courseId) {
+      await fetchCourse(courseId, payload.section_id ?? current.value.section_id)
+    }
     return updated
   }
 
@@ -277,9 +283,10 @@ export const useCoursesStore = defineStore('courses', () => {
   async function syncCourseInstructors(
     courseId: number,
     payload: {
-      instructor_ids: number[]
-      primary_instructor_id: number
-      assignments?: { instructor_id: number; section_name?: string; is_primary?: boolean }[]
+      instructor_ids?: number[]
+      primary_instructor_id?: number
+      assignments?: { id?: number; instructor_id: number; section_name?: string; is_primary?: boolean }[]
+      sections?: { id?: number; instructor_id: number; section_name: string; is_primary?: boolean }[]
     }
   ) {
     const res = await request(`/courses/${courseId}/instructors`, {
@@ -287,7 +294,7 @@ export const useCoursesStore = defineStore('courses', () => {
       body: payload,
     })
     await fetchCourses()
-    if (current.value?.id === courseId) await fetchCourse(courseId)
+    if (current.value?.id === courseId) await fetchCourse(courseId, current.value.section_id)
     return res
   }
 
@@ -311,13 +318,14 @@ export const useCoursesStore = defineStore('courses', () => {
 
   async function createModule(
     courseId: number,
-    payload: { title: string; summary?: string; sequence_order?: number; is_published?: boolean }
+    payload: { title: string; summary?: string; sequence_order?: number; is_published?: boolean; section_id?: number | null }
   ) {
+    const sectionId = payload.section_id ?? current.value?.section_id ?? undefined
     const res = await request<CourseModule>(`/courses/${courseId}/modules`, {
       method: 'POST',
-      body: payload,
+      body: { ...payload, ...(sectionId ? { section_id: sectionId } : {}) },
     })
-    if (current.value?.id === courseId) await fetchCourse(courseId)
+    if (current.value?.id === courseId) await fetchCourse(courseId, sectionId)
     return res
   }
 
@@ -341,13 +349,14 @@ export const useCoursesStore = defineStore('courses', () => {
 
   async function createAnnouncement(
     courseId: number,
-    payload: { title: string; content: string; is_pinned?: boolean }
+    payload: { title: string; content: string; is_pinned?: boolean; section_id?: number | null }
   ) {
+    const sectionId = payload.section_id ?? current.value?.section_id ?? undefined
     const res = await request<CourseAnnouncement>(`/courses/${courseId}/announcements`, {
       method: 'POST',
-      body: payload,
+      body: { ...payload, ...(sectionId ? { section_id: sectionId } : {}) },
     })
-    if (current.value?.id === courseId) await fetchCourse(courseId)
+    if (current.value?.id === courseId) await fetchCourse(courseId, sectionId)
     return res
   }
 
@@ -414,11 +423,12 @@ export const useCoursesStore = defineStore('courses', () => {
   }
 
   async function createAssignment(courseId: number, payload: any) {
+    const sectionId = payload?.section_id ?? current.value?.section_id ?? undefined
     const res = await request<Assignment>(`/courses/${courseId}/assignments`, {
       method: 'POST',
-      body: payload,
+      body: { ...payload, ...(sectionId ? { section_id: sectionId } : {}) },
     })
-    if (current.value?.id === courseId) await fetchCourse(courseId)
+    if (current.value?.id === courseId) await fetchCourse(courseId, sectionId)
     return res
   }
 

@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { getDb } from '~/server/utils/db'
 
 export interface StoredUploadFile {
   fileName: string
@@ -266,6 +267,17 @@ export function saveUploadedFile(originalName: string, mimeType: string, data: B
     // Fallback gracefully to in-memory storage if filesystem is read-only
   }
 
+  // Persist smaller uploaded files in the shared database state so they survive Vercel serverless cold starts
+  if (data.length <= 2 * 1024 * 1024) {
+    const db = getDb()
+    db.uploaded_files = db.uploaded_files || {}
+    db.uploaded_files[savedName] = {
+      fileName: cleanOriginal,
+      mimeType: resolvedMime,
+      base64: data.toString('base64'),
+    }
+  }
+
   const fileType = (ext ? ext.slice(1) : 'FILE').toUpperCase().slice(0, 12)
   return {
     file_name: cleanOriginal,
@@ -286,6 +298,17 @@ export function getUploadedFile(rawFilename: string): StoredUploadFile | null {
   const store = getUploadStore()
   const cached = store.get(safeName)
   if (cached) return cached
+
+  const persisted = getDb().uploaded_files?.[safeName]
+  if (persisted?.base64) {
+    const entry: StoredUploadFile = {
+      fileName: persisted.fileName || safeName,
+      mimeType: persisted.mimeType || 'application/octet-stream',
+      data: Buffer.from(persisted.base64, 'base64'),
+    }
+    store.set(safeName, entry)
+    return entry
+  }
 
   const diskDirs = [getUploadsDir(), path.resolve(process.cwd(), 'uploads')]
   for (const dir of diskDirs) {

@@ -242,7 +242,7 @@ function urgencyBadge(dueIso: string) {
             <div v-else class="courses-2col">
               <CourseCard
                 v-for="c in myCourses"
-                :key="c.id"
+                :key="`${c.id}-${c.section_id || 0}`"
                 :course="c"
                 :show-assign-action="auth.isAdmin"
                 @assign-instructors="assignTarget = $event"

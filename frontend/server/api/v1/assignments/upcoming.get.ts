@@ -1,24 +1,38 @@
 import { defineEventHandler } from 'h3'
-import { getDb, isCourseInstructor } from '~/server/utils/db'
+import {
+  getDb,
+  getCourseSectionById,
+  getInstructorSectionsForCourse,
+} from '~/server/utils/db'
 import { requireAuth } from '~/server/utils/auth'
 
 export default defineEventHandler((event) => {
   const user = requireAuth(event)
   const db = getDb()
 
-  let courseIds: number[] = []
+  let filteredAssignments = db.assignments
+
   if (user.role === 'STUDENT') {
-    courseIds = db.enrollments
-      .filter((e) => e.student_id === user.id && e.enrollment_status === 'APPROVED')
-      .map((e) => e.course_id)
+    const approvedEnrollments = db.enrollments.filter(
+      (e) => e.student_id === user.id && e.enrollment_status === 'APPROVED'
+    )
+    filteredAssignments = db.assignments.filter((a) => {
+      const enr = approvedEnrollments.find((e) => e.course_id === a.course_id)
+      if (!enr) return false
+      if (!enr.section_id) return !a.section_id
+      const sec = getCourseSectionById(a.course_id, enr.section_id)
+      return a.section_id === enr.section_id || (!a.section_id && Boolean(sec?.is_primary))
+    })
   } else if (user.role === 'INSTRUCTOR') {
-    courseIds = db.courses.filter((c) => isCourseInstructor(c.id, user.id)).map((c) => c.id)
-  } else {
-    courseIds = db.courses.map((c) => c.id)
+    filteredAssignments = db.assignments.filter((a) => {
+      const owned = getInstructorSectionsForCourse(a.course_id, user.id)
+      if (owned.length === 0) return false
+      if (a.section_id) return owned.some((s) => s.id === a.section_id)
+      return owned.some((s) => s.is_primary)
+    })
   }
 
-  return db.assignments
-    .filter((a) => courseIds.includes(a.course_id))
+  return filteredAssignments
     .map((a) => {
       const course = db.courses.find((c) => c.id === a.course_id)
       const co = db.course_outcomes.find((c) => c.id === a.co_id)
@@ -29,6 +43,7 @@ export default defineEventHandler((event) => {
       return {
         id: a.id,
         course_id: a.course_id,
+        section_id: a.section_id ?? null,
         course_code: course?.course_code || '',
         course_title: course?.title || '',
         co_code: co?.co_code || '',

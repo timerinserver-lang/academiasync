@@ -30,11 +30,28 @@ export function enrollmentMatchesInstructorSection(
   instructorId: number,
   sectionId?: number | null,
 ): boolean {
+  if (sectionId !== undefined && sectionId !== null) {
+    if (enrollment.sectionId !== undefined && enrollment.sectionId !== null) {
+      return enrollment.sectionId === sectionId;
+    }
+    return enrollment.facultyInChargeId === instructorId;
+  }
   if (enrollment.section?.instructorId !== undefined && enrollment.section?.instructorId !== null) {
     return enrollment.section.instructorId === instructorId;
   }
-  if (sectionId !== undefined && sectionId !== null && enrollment.sectionId !== undefined && enrollment.sectionId !== null) {
-    return enrollment.sectionId === sectionId;
-  }
   return enrollment.facultyInChargeId === instructorId;
+}
+
+export function resolveInstructorSectionFromList<T extends { id: number; instructorId: number; isPrimary?: boolean }>(
+  sections: T[],
+  instructorId: number,
+  requestedSectionId?: number | null,
+): T | null {
+  if (requestedSectionId) {
+    return sections.find((s) => s.id === requestedSectionId && s.instructorId === instructorId) || null;
+  }
+  const owned = sections
+    .filter((s) => s.instructorId === instructorId)
+    .sort((a, b) => (Boolean(a.isPrimary) === Boolean(b.isPrimary) ? a.id - b.id : a.isPrimary ? -1 : 1));
+  return owned[0] || null;
 }

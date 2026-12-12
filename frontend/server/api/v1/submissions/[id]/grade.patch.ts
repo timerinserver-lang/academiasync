@@ -3,7 +3,6 @@ import {
   getDb,
   nextId,
   getUserFullName,
-  isCourseInstructor,
   getCourseSectionForInstructor,
   enrollmentMatchesInstructorSection,
   createNotification,
@@ -23,16 +22,25 @@ export default defineEventHandler(async (event) => {
   if (!assignment) throw notFound('Associated assignment not found.')
 
   const course = db.courses.find((c) => c.id === assignment.course_id)
-  if (!course || !isCourseInstructor(course.id, user.id)) {
-    throw forbidden('Only an assigned course instructor can grade submissions.')
-  }
-  const mySection = getCourseSectionForInstructor(course.id, user.id)
   const studentEnrollment = db.enrollments.find(
-    (e) => e.course_id === course.id && e.student_id === submission.student_id
+    (e) => e.course_id === assignment.course_id && e.student_id === submission.student_id
   )
+  const mySection = course
+    ? getCourseSectionForInstructor(
+        course.id,
+        user.id,
+        assignment.section_id ?? studentEnrollment?.section_id ?? undefined
+      )
+    : null
+  if (!course || !mySection) {
+    throw forbidden('Only an assigned section instructor can grade submissions.')
+  }
+  if (assignment.section_id && assignment.section_id !== mySection.id) {
+    throw forbidden('Access denied: this assignment belongs to another instructor section.')
+  }
   if (
     studentEnrollment &&
-    !enrollmentMatchesInstructorSection(studentEnrollment, user.id, mySection?.id)
+    !enrollmentMatchesInstructorSection(studentEnrollment, user.id, mySection.id)
   ) {
     throw forbidden('You can only grade submissions for students assigned to your section.')
   }

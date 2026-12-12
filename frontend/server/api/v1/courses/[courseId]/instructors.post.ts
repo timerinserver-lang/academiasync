@@ -28,54 +28,33 @@ export default defineEventHandler(async (event) => {
   if (!instructor) throw badRequest('Target user must be an active INSTRUCTOR.')
 
   const courseLinks = db.course_instructors.filter((ci) => ci.course_id === courseId)
-  if (requestedSection) {
-    const dup = courseLinks.some(
-      (ci) =>
-        ci.instructor_id !== instructorId &&
-        ci.section_name.trim().toLowerCase() === requestedSection.toLowerCase()
-    )
-    if (dup) {
-      throw conflict(`Section "${requestedSection}" is already assigned in this course.`)
-    }
+  const resolvedSectionName =
+    requestedSection || nextAvailableSectionName(courseLinks.map((ci) => ci.section_name))
+
+  const dup = courseLinks.some(
+    (ci) => ci.section_name.trim().toLowerCase() === resolvedSectionName.toLowerCase()
+  )
+  if (dup) {
+    throw conflict(`Section "${resolvedSectionName}" is already assigned in this course.`)
   }
 
-  const existing = courseLinks.find((ci) => ci.instructor_id === instructorId)
   const now = new Date().toISOString()
-
-  if (existing) {
-    if (!isPrimary && !requestedSection) {
-      throw conflict('Instructor is already assigned to this course.')
-    }
-    if (isPrimary) {
-      courseLinks.forEach((ci) => {
-        ci.is_primary = ci.instructor_id === instructorId
-      })
-      course.instructor_id = instructorId
-    }
-    if (requestedSection) {
-      existing.section_name = requestedSection
-    }
-    course.updated_at = now
-  } else {
-    if (isPrimary) {
-      courseLinks.forEach((ci) => {
-        ci.is_primary = false
-      })
-      course.instructor_id = instructorId
-    }
-    db.course_instructors.push({
-      id: nextId('course_instructors'),
-      course_id: courseId,
-      instructor_id: instructorId,
-      section_name:
-        requestedSection ||
-        nextAvailableSectionName(courseLinks.map((ci) => ci.section_name)),
-      join_code: generateUniqueSectionJoinCode(),
-      is_primary: isPrimary,
-      assigned_at: now,
+  if (isPrimary) {
+    courseLinks.forEach((ci) => {
+      ci.is_primary = false
     })
-    course.updated_at = now
+    course.instructor_id = instructorId
   }
+  db.course_instructors.push({
+    id: nextId('course_instructors'),
+    course_id: courseId,
+    instructor_id: instructorId,
+    section_name: resolvedSectionName,
+    join_code: generateUniqueSectionJoinCode(),
+    is_primary: isPrimary || courseLinks.length === 0,
+    assigned_at: now,
+  })
+  course.updated_at = now
 
   const sections = getCourseInstructors(courseId, user.role)
   return { instructors: sections, sections }

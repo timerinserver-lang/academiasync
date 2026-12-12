@@ -138,52 +138,61 @@ model Course {
 }
 
 // Bridging table for M:N relationship: COURSES (N) — (N) INSTRUCTORS
-// Each row represents one Instructor's dedicated Section within a Course.
+// Each row represents one Classroom Section owned by one Course (1 Section -> 1 Course) and handled by an Instructor.
 model CourseInstructor {
-  id           Int          @id @default(autoincrement())
-  courseId     Int          @map("course_id")
-  instructorId Int          @map("instructor_id")
-  sectionName  String       @default("Section A") @map("section_name") @db.VarChar(60)
-  joinCode     String       @unique @map("join_code") @db.VarChar(20)
-  isPrimary    Boolean      @default(false) @map("is_primary")
-  assignedAt   DateTime     @default(now()) @map("assigned_at") @db.Timestamptz
-  course       Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  instructor   User         @relation("InstructorCourseBridge", fields: [instructorId], references: [id], onDelete: Cascade)
-  enrollments  Enrollment[]
+  id            Int                  @id @default(autoincrement())
+  courseId      Int                  @map("course_id")
+  instructorId  Int                  @map("instructor_id")
+  sectionName   String               @default("Section A") @map("section_name") @db.VarChar(60)
+  joinCode      String               @unique @map("join_code") @db.VarChar(20)
+  isPrimary     Boolean              @default(false) @map("is_primary")
+  assignedAt    DateTime             @default(now()) @map("assigned_at") @db.Timestamptz
+  course        Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  instructor    User                 @relation("InstructorCourseBridge", fields: [instructorId], references: [id], onDelete: Cascade)
+  enrollments   Enrollment[]
+  modules       CourseModule[]
+  announcements CourseAnnouncement[]
+  assignments   Assignment[]
 
-  @@unique([courseId, instructorId])
   @@unique([courseId, sectionName])
+  @@index([courseId])
   @@index([instructorId])
   @@map("course_instructors")
 }
 
 model CourseModule {
-  id            Int          @id @default(autoincrement())
-  courseId      Int          @map("course_id")
-  title         String       @db.VarChar(200)
+  id            Int               @id @default(autoincrement())
+  courseId      Int               @map("course_id")
+  sectionId     Int?              @map("section_id")
+  title         String            @db.VarChar(200)
   summary       String?
-  sequenceOrder Int          @map("sequence_order")
-  isPublished   Boolean      @default(true) @map("is_published")
-  course        Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  sequenceOrder Int               @map("sequence_order")
+  isPublished   Boolean           @default(true) @map("is_published")
+  course        Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section       CourseInstructor? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   assignments   Assignment[]
 
-  @@unique([courseId, sequenceOrder])
+  @@index([courseId, sequenceOrder])
+  @@index([sectionId])
   @@map("course_modules")
 }
 
 model CourseAnnouncement {
-  id        Int      @id @default(autoincrement())
-  courseId  Int      @map("course_id")
-  authorId  Int      @map("author_id")
-  title     String   @db.VarChar(200)
+  id        Int               @id @default(autoincrement())
+  courseId  Int               @map("course_id")
+  sectionId Int?              @map("section_id")
+  authorId  Int               @map("author_id")
+  title     String            @db.VarChar(200)
   content   String
-  isPinned  Boolean  @default(false) @map("is_pinned")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
-  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  author    User     @relation("AnnouncementAuthor", fields: [authorId], references: [id])
+  isPinned  Boolean           @default(false) @map("is_pinned")
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  course    Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section   CourseInstructor? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  author    User              @relation("AnnouncementAuthor", fields: [authorId], references: [id])
 
   @@index([courseId, isPinned])
+  @@index([sectionId])
   @@map("course_announcements")
 }
 
@@ -237,6 +246,7 @@ model Enrollment {
 model Assignment {
   id               Int                @id @default(autoincrement())
   courseId         Int                @map("course_id")
+  sectionId        Int?               @map("section_id")
   coId             Int                @map("co_id")
   moduleId         Int?               @map("module_id")
   title            String             @db.VarChar(200)
@@ -248,12 +258,14 @@ model Assignment {
   weightPercentage Decimal            @map("weight_percentage") @db.Decimal(5, 2)
   dueDate          DateTime           @map("due_date") @db.Timestamptz
   course           Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section          CourseInstructor?  @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   outcome          CourseOutcome      @relation(fields: [coId], references: [id])
   module           CourseModule?      @relation(fields: [moduleId], references: [id])
   rubrics          AssignmentRubric[]
   submissions      Submission[]
 
   @@index([courseId])
+  @@index([sectionId])
   @@map("assignments")
 }
 

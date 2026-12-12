@@ -1,8 +1,8 @@
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getQuery, getRouterParam } from 'h3'
 import {
   getDb,
   getUserFullName,
-  isCourseInstructor,
+  getCourseSectionById,
   getCourseSectionForInstructor,
   enrollmentMatchesInstructorSection,
 } from '~/server/utils/db'
@@ -17,12 +17,24 @@ import type { ClassCOAttainmentMatrix } from '~/types'
 export default defineEventHandler((event): ClassCOAttainmentMatrix => {
   const user = requireAuth(event, ['INSTRUCTOR', 'ADMIN'])
   const courseId = Number(getRouterParam(event, 'courseId'))
+  const query = getQuery(event)
+  const requestedSectionId = query.section_id ? Number(query.section_id) : undefined
   const db = getDb()
 
   const course = db.courses.find((c) => c.id === courseId)
   if (!course) throw notFound('Course not found.')
-  if (user.role === 'INSTRUCTOR' && !isCourseInstructor(courseId, user.id)) {
-    throw forbidden('You can only view CO attainment reports for your assigned courses.')
+
+  let activeSectionId: number | null = null
+  if (user.role === 'INSTRUCTOR') {
+    const mySec = getCourseSectionForInstructor(courseId, user.id, requestedSectionId)
+    if (!mySec) {
+      throw forbidden('Access denied: you do not handle this course section.')
+    }
+    activeSectionId = mySec.id
+  } else if (requestedSectionId) {
+    const sec = getCourseSectionById(courseId, requestedSectionId)
+    if (!sec) throw notFound('Section not found in this course.')
+    activeSectionId = sec.id
   }
 
   const outcomes = db.course_outcomes.filter((co) => co.course_id === courseId)
@@ -33,24 +45,34 @@ export default defineEventHandler((event): ClassCOAttainmentMatrix => {
     weight_pct: co.weight_pct ?? getDefaultCoWeight(idx, outcomes.length),
   }))
 
-  const mySection =
-    user.role === 'INSTRUCTOR' ? getCourseSectionForInstructor(courseId, user.id) : null
   const approvedEnrollments = db.enrollments.filter(
     (e) =>
       e.course_id === courseId &&
       e.enrollment_status === 'APPROVED' &&
-      (user.role !== 'INSTRUCTOR' ||
-        enrollmentMatchesInstructorSection(e, user.id, mySection?.id))
+      (user.role === 'INSTRUCTOR'
+        ? enrollmentMatchesInstructorSection(e, user.id, activeSectionId)
+        : !activeSectionId || e.section_id === activeSectionId)
   )
   const courseAssignments = db.assignments.filter((a) => a.course_id === courseId)
 
   const rows = approvedEnrollments.map((enr) => {
     const profile = db.profiles.find((p) => p.user_id === enr.student_id)
+    const enrSection = enr.section_id
+      ? db.course_instructors.find((ci) => ci.id === enr.section_id)
+      : db.course_instructors.find(
+          (ci) => ci.course_id === courseId && ci.instructor_id === enr.faculty_in_charge_id
+        )
     let graded_tasks_count = 0
     let total_tasks_count = 0
 
     const outcomeSummaries = outcomes.map((co, idx) => {
-      const coAssigns = courseAssignments.filter((a) => a.co_id === co.id)
+      const coAssigns = courseAssignments.filter(
+        (a) =>
+          a.co_id === co.id &&
+          (!enr.section_id
+            ? !a.section_id || Boolean(enrSection?.is_primary)
+            : a.section_id === enr.section_id || (!a.section_id && Boolean(enrSection?.is_primary)))
+      )
       total_tasks_count += coAssigns.length
       const mapped = coAssigns.map((a) => {
         const sub = db.submissions.find((s) => s.assignment_id === a.id && s.student_id === enr.student_id)
@@ -95,12 +117,6 @@ export default defineEventHandler((event): ClassCOAttainmentMatrix => {
         intervention_passed: o.intervention?.passed ?? false,
       }))
     )
-
-    const enrSection = enr.section_id
-      ? db.course_instructors.find((ci) => ci.id === enr.section_id)
-      : db.course_instructors.find(
-          (ci) => ci.course_id === courseId && ci.instructor_id === enr.faculty_in_charge_id
-        )
 
     return {
       enrollment_id: enr.id,
