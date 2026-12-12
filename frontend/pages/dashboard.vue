@@ -112,7 +112,7 @@ function urgencyBadge(dueIso: string) {
     <section class="hero-banner">
       <div class="hero-row">
         <div>
-          <span class="badge badge-accent mb-2">{{ auth.role }} PORTAL</span>
+          <span class="badge-portal mb-2">{{ auth.role }} PORTAL</span>
           <h1>Welcome back, {{ auth.user?.profile?.first_name || 'User' }}</h1>
           <p class="mt-2">
             <template v-if="auth.isStudent">
@@ -205,7 +205,7 @@ function urgencyBadge(dueIso: string) {
           :value="msgStore.unreadCount"
           label="Unread Messages"
           sublabel="Student · Faculty · Admin"
-          tone="brand"
+          tone="info"
         />
       </section>
 
@@ -332,7 +332,7 @@ function urgencyBadge(dueIso: string) {
           <div v-if="auth.isStudent" class="card">
             <div class="card-header">
               <h3>Upcoming Deadlines</h3>
-              <span class="badge" :class="todoDeadlines.length ? 'badge-warning' : 'badge-success'">
+              <span class="badge" :class="todoDeadlines.length ? 'badge-danger' : 'badge-success'">
                 {{ todoDeadlines.length }} to do
               </span>
             </div>
@@ -472,10 +472,15 @@ function urgencyBadge(dueIso: string) {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.8rem;
-  background: var(--bg-subtle);
+  padding: 0.9rem 1rem;
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.mini-item:hover {
+  border-color: var(--brand-100);
+  box-shadow: var(--shadow-xs);
 }
 .mini-info {
   flex: 1;

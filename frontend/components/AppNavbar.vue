@@ -231,12 +231,13 @@ function closeMenu() {
 
 <style scoped>
 .navbar {
-  background: linear-gradient(90deg, #17153b 0%, #312e81 70%, #134e4a 100%);
+  background: linear-gradient(90deg, #17163b 0%, #1e1d4a 55%, #27225c 100%);
   color: #ffffff;
   position: sticky;
   top: 0;
   z-index: 40;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.24);
 }
 .nav-inner {
   min-height: 66px;
@@ -275,20 +276,21 @@ function closeMenu() {
 }
 .icon-btn {
   position: relative;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.08);
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.3);
 }
 .desktop-only {
   display: none;
@@ -394,19 +396,23 @@ function closeMenu() {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 42px;
-  padding: 0.4rem 0.85rem;
-  border-radius: var(--radius-sm);
-  color: rgba(255, 255, 255, 0.88) !important;
+  min-height: 38px;
+  padding: 0.4rem 0.95rem;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.86) !important;
   font-weight: 600;
   font-size: 0.9rem;
   text-decoration: none !important;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
-.nav-link:hover,
-.nav-link.active {
-  background: rgba(255, 255, 255, 0.16);
+.nav-link:hover {
+  background: rgba(255, 255, 255, 0.14);
   color: #ffffff !important;
+}
+.nav-link.active {
+  background: #5b5be6;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px rgba(91, 91, 230, 0.36);
 }
 .unread-pill {
   background: #14b8a6;
@@ -434,11 +440,11 @@ function closeMenu() {
   background: rgba(255, 255, 255, 0.14);
 }
 .user-avatar {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  background: rgba(20, 184, 166, 0.25);
-  border: 1.5px solid #14b8a6;
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.38), rgba(59, 130, 246, 0.35));
+  border: 1.5px solid #2dd4bf;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -461,20 +467,21 @@ function closeMenu() {
   color: #ccfbf1;
 }
 .nav-signout {
-  min-height: 40px;
-  padding: 0.35rem 0.85rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: transparent;
+  min-height: 38px;
+  padding: 0.35rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.04);
   color: #ffffff;
   font-weight: 600;
   font-size: 0.86rem;
   cursor: pointer;
   text-align: left;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 .nav-signout:hover {
   background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 @media (min-width: 1024px) {

@@ -60,10 +60,10 @@ const enrollButtonLabel = computed(() => {
 
 // Distinct Google Classroom-style banner themes per course ID
 const bannerThemes = [
-  'linear-gradient(135deg, #1e1b4b 0%, #3730a3 60%, #0d9488 100%)',
-  'linear-gradient(135deg, #0f766e 0%, #0d9488 55%, #1d4ed8 100%)',
-  'linear-gradient(135deg, #312e81 0%, #4f46e5 55%, #0284c7 100%)',
-  'linear-gradient(135deg, #1e293b 0%, #334155 50%, #0f766e 100%)',
+  'linear-gradient(125deg, #3b2886 0%, #5b45d6 55%, #7c5dfa 100%)',
+  'linear-gradient(125deg, #0b6e5f 0%, #0d9488 55%, #22c59e 100%)',
+  'linear-gradient(125deg, #1e3a8a 0%, #3b82f6 55%, #06b6d4 100%)',
+  'linear-gradient(125deg, #312e81 0%, #4338ca 52%, #0f766e 100%)',
 ]
 
 const bannerStyle = computed(() => ({
@@ -204,7 +204,7 @@ watch(
 .gc-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: 18px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -236,6 +236,11 @@ watch(
   flex-wrap: wrap;
   position: relative;
   z-index: 1;
+}
+.gc-banner-top :deep(.badge) {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
 }
 .gc-code-pill {
   background: rgba(255, 255, 255, 0.18);

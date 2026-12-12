@@ -114,6 +114,9 @@ async function onSubmit() {
 
 <template>
   <div>
+    <div style="width:46px;height:46px;border-radius:13px;background:linear-gradient(135deg,#6d28d9 0%,#4f46e5 55%,#06b6d4 100%);display:flex;align-items:center;justify-content:center;margin-bottom:1rem;box-shadow:0 8px 20px rgba(79,70,229,.28)" aria-hidden="true">
+      <img src="/logo.svg" alt="" width="28" height="28" style="border-radius:8px" />
+    </div>
     <h2>Create student account</h2>
     <p class="text-sm text-muted mt-1 mb-4">
       Public sign-up creates a <strong>STUDENT</strong> account. Accounts require administrator verification of your Student ID before course access is unlocked.
