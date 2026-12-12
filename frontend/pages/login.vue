@@ -210,21 +210,21 @@ async function quickLogin(email: string) {
 .w-full { width: 100%; }
 .text-center { text-align: center; }
 .card-brand-badge {
-  width: 46px;
-  height: 46px;
-  border-radius: 13px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   background: linear-gradient(135deg, #6d28d9 0%, #4f46e5 55%, #06b6d4 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 1.05rem;
+  margin-bottom: 0.85rem;
   box-shadow: 0 8px 20px rgba(79, 70, 229, 0.28);
 }
 .card-brand-badge img {
   border-radius: 8px;
 }
 .login-title {
-  font-size: 1.38rem;
+  font-size: 1.32rem;
   font-weight: 800;
   color: var(--text-primary);
 }
@@ -298,13 +298,16 @@ async function quickLogin(email: string) {
   color: var(--text-primary);
   background: var(--bg-muted);
 }
+.auth-form-wrap :deep(.form-group) {
+  margin-bottom: 0.78rem;
+}
 .btn-signin-gradient {
-  min-height: 46px;
+  min-height: 44px;
   border-radius: 10px;
   background: linear-gradient(90deg, #6d5ce7 0%, #5865f2 50%, #3b82f6 100%);
   color: #ffffff;
   font-weight: 700;
-  font-size: 0.96rem;
+  font-size: 0.94rem;
   box-shadow: 0 8px 20px rgba(88, 101, 242, 0.28);
 }
 .btn-signin-gradient:hover:not(:disabled) {
