@@ -135,6 +135,20 @@ async function main() {
     },
   });
 
+  // Clean up legacy section-suffixed codes/programs in pre-seeded local databases idempotently
+  await prisma.course.updateMany({
+    where: { courseCode: 'ITE-18-AIEM1' },
+    data: { courseCode: 'ITE-18' },
+  });
+  await prisma.profile.updateMany({
+    where: { programOrTitle: { in: ['BSIT - AIEM1', 'BSIT - AIEM2', 'BSIT - 3A'] } },
+    data: { programOrTitle: 'BSIT' },
+  });
+  await prisma.profile.updateMany({
+    where: { programOrTitle: 'BSCS - 3A' },
+    data: { programOrTitle: 'BSCS' },
+  });
+
   const ite18 = await prisma.course.upsert({
     where: { courseCode: 'ITE-18' },
     update: {},
