@@ -292,7 +292,7 @@ export class UsersService {
             firstName: dto.firstName || dto.first_name || 'User',
             lastName: dto.lastName || dto.last_name || '',
             institutionalId: instId,
-            department: dto.department || 'CCIS',
+            department: (dto.department || '').trim() || null,
             programOrTitle: dto.programOrTitle || dto.program_or_title || null,
             contactNumber: dto.contactNumber || dto.contact_number || null,
           },

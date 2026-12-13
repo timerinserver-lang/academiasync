@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useAuthStore } from '~/stores/auth'
+import { CSU_DEPARTMENTS, getProgramsForDepartment } from '~/utils/departments'
 
 definePageMeta({
   layout: 'auth',
@@ -15,11 +16,18 @@ const form = reactive({
   last_name: '',
   email: '',
   institutional_id: '',
-  department: 'CCIS',
+  department: '',
   program_or_title: '',
   password: '',
   confirm_password: '',
 })
+
+const availablePrograms = computed(() => getProgramsForDepartment(form.department))
+
+function onDepartmentChange() {
+  form.program_or_title = ''
+  validateField('department')
+}
 
 const allowedDomains = ref<string[]>([])
 const proofFileMeta = ref<{ file_name: string; file_url: string; file_type: string; size?: number } | null>(null)
@@ -50,6 +58,7 @@ const { errors, validateField, validateAll } = useFormValidation(form, {
         ? 'Use 4–30 letters, numbers, or hyphens (e.g. 2026-01234).'
         : null,
   ],
+  department: [required('College / Department')],
   password: [required('Password'), passwordRule],
   confirm_password: [
     required('Confirm password'),
@@ -162,23 +171,53 @@ async function onSubmit() {
         @blur="validateField('email')"
       />
 
+      <FormField
+        v-model="form.institutional_id"
+        name="institutional_id"
+        label="Student ID"
+        placeholder="2026-01234"
+        hint="Unique university ID number"
+        :error="errors.institutional_id"
+        required
+        @blur="validateField('institutional_id')"
+      />
+
       <div class="form-grid-2">
-        <FormField
-          v-model="form.institutional_id"
-          name="institutional_id"
-          label="Student ID"
-          placeholder="2026-01234"
-          hint="Unique university ID number"
-          :error="errors.institutional_id"
-          required
-          @blur="validateField('institutional_id')"
-        />
-        <FormField
-          v-model="form.program_or_title"
-          name="program_or_title"
-          label="Program"
-          placeholder="e.g. BSIT"
-        />
+        <div class="form-group">
+          <label for="reg-dept" class="form-label">
+            College / Department <span style="color: #dc2626">*</span>
+          </label>
+          <select
+            id="reg-dept"
+            v-model="form.department"
+            class="form-select"
+            required
+            @change="onDepartmentChange"
+          >
+            <option value="" disabled>Select College / Department...</option>
+            <option v-for="dept in CSU_DEPARTMENTS" :key="dept.code" :value="dept.code">
+              {{ dept.label }}
+            </option>
+          </select>
+          <span v-if="errors.department" role="alert" class="form-error">{{ errors.department }}</span>
+        </div>
+
+        <div class="form-group">
+          <label for="reg-prog" class="form-label">Program</label>
+          <select
+            id="reg-prog"
+            v-model="form.program_or_title"
+            class="form-select"
+            :disabled="!form.department"
+          >
+            <option value="">
+              {{ form.department ? 'Select Program...' : 'Select a college first...' }}
+            </option>
+            <option v-for="prog in availablePrograms" :key="prog" :value="prog">
+              {{ prog }}
+            </option>
+          </select>
+        </div>
       </div>
 
       <div class="proof-box mb-4">

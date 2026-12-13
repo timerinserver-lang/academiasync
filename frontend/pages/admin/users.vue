@@ -2,6 +2,14 @@
 import type { Role, User } from '~/types'
 import { useAuthStore } from '~/stores/auth'
 import { useCoursesStore } from '~/stores/courses'
+import {
+  CSU_DEPARTMENTS,
+  composeInstructorProgramTitle,
+  getDepartmentByCode,
+  getDepartmentDisplayName,
+  getProgramsForDepartment,
+  splitInstructorProgramTitle,
+} from '~/utils/departments'
 
 definePageMeta({
   middleware: ['auth', 'role'],
@@ -50,6 +58,7 @@ const editModal = reactive({
   role: 'STUDENT' as Role,
   institutional_id: '',
   department: '',
+  program: '',
   program_or_title: '',
   password: '',
   saving: false,
@@ -62,13 +71,17 @@ const form = reactive({
   email: '',
   role: 'INSTRUCTOR' as Role,
   institutional_id: '',
-  department: 'CCIS',
+  department: '',
+  program: '',
   program_or_title: '',
   password: 'Password123!',
   course_ids: [] as number[],
   primary_course_ids: [] as number[],
   section_names: {} as Record<number, string>,
 })
+
+const provisionPrograms = computed(() => getProgramsForDepartment(form.department))
+const editPrograms = computed(() => getProgramsForDepartment(editModal.department))
 
 const pendingVerificationCount = computed(
   () =>
@@ -151,6 +164,18 @@ function closeProvisionModal() {
   courseSearch.value = ''
 }
 
+function onProvisionDepartmentChange() {
+  form.program = ''
+}
+
+function onProvisionRoleChange() {
+  form.program = ''
+}
+
+function onEditDepartmentChange() {
+  editModal.program = ''
+}
+
 function openEditModal(u: User) {
   editModal.open = true
   editModal.userId = u.id
@@ -159,16 +184,37 @@ function openEditModal(u: User) {
   editModal.last_name = u.profile.last_name
   editModal.role = u.role
   editModal.institutional_id = u.profile.institutional_id || ''
-  editModal.department = u.profile.department || ''
-  editModal.program_or_title = u.profile.program_or_title || ''
+  const matchedDept = getDepartmentByCode(u.profile.department)
+  editModal.department = matchedDept ? matchedDept.code : (u.profile.department || '')
+  if (u.role === 'INSTRUCTOR') {
+    const parsed = splitInstructorProgramTitle(u.profile.program_or_title, editModal.department)
+    editModal.program_or_title = parsed.rank
+    editModal.program = parsed.program
+  } else if (u.role === 'STUDENT') {
+    editModal.program = u.profile.program_or_title || ''
+    editModal.program_or_title = ''
+  } else {
+    editModal.program = ''
+    editModal.program_or_title = u.profile.program_or_title || ''
+  }
   editModal.password = ''
   editModal.errors = []
 }
 
 async function saveEditUser() {
   editModal.errors = []
+  if ((editModal.role === 'INSTRUCTOR' || editModal.role === 'STUDENT') && !editModal.department.trim()) {
+    editModal.errors = ['Please select a College / Department.']
+    return
+  }
   editModal.saving = true
   try {
+    const savedProgramOrTitle =
+      editModal.role === 'INSTRUCTOR'
+        ? composeInstructorProgramTitle(editModal.program_or_title, editModal.program)
+        : editModal.role === 'STUDENT'
+          ? editModal.program.trim()
+          : editModal.program_or_title.trim()
     await request(`/users/${editModal.userId}`, {
       method: 'PATCH',
       body: {
@@ -177,7 +223,7 @@ async function saveEditUser() {
         role: editModal.role,
         institutional_id: editModal.institutional_id.trim() || null,
         department: editModal.department.trim() || null,
-        program_or_title: editModal.program_or_title.trim() || null,
+        program_or_title: savedProgramOrTitle || null,
         ...(editModal.password.trim() ? { password: editModal.password } : {}),
       },
     })
@@ -289,16 +335,26 @@ const filteredUsers = computed(() => {
 
 async function handleProvision() {
   errList.value = []
+  if ((form.role === 'INSTRUCTOR' || form.role === 'STUDENT') && !form.department.trim()) {
+    errList.value = ['Please select a College / Department.']
+    return
+  }
   creating.value = true
   try {
+    const resolvedProgramOrTitle =
+      form.role === 'INSTRUCTOR'
+        ? composeInstructorProgramTitle(form.program_or_title, form.program)
+        : form.role === 'STUDENT'
+          ? form.program.trim()
+          : form.program_or_title.trim()
     const payload: Record<string, any> = {
       first_name: form.first_name,
       last_name: form.last_name,
       email: form.email,
       role: form.role,
       institutional_id: form.institutional_id,
-      department: form.department,
-      program_or_title: form.program_or_title,
+      department: form.department.trim() || null,
+      program_or_title: resolvedProgramOrTitle || null,
       password: form.password,
     }
     if (form.role === 'INSTRUCTOR' && form.course_ids.length > 0) {
@@ -318,6 +374,8 @@ async function handleProvision() {
     form.last_name = ''
     form.email = ''
     form.institutional_id = ''
+    form.department = ''
+    form.program = ''
     form.program_or_title = ''
     form.course_ids = []
     form.primary_course_ids = []
@@ -422,7 +480,7 @@ async function handleProvision() {
                 </button>
               </div>
             </td>
-            <td class="text-sm text-muted">
+            <td class="text-sm text-muted" :title="getDepartmentDisplayName(u.profile.department) || undefined">
               {{ u.profile.department || '—' }} · {{ u.profile.program_or_title || '—' }}
             </td>
             <td>
@@ -558,9 +616,76 @@ async function handleProvision() {
           <FormField v-model="editModal.institutional_id" name="ed_id" label="Institutional ID" />
         </div>
         <div class="form-grid-2">
-          <FormField v-model="editModal.department" name="ed_dept" label="Department" />
-          <FormField v-model="editModal.program_or_title" name="ed_prog" label="Program / Academic Title" />
+          <div class="form-group">
+            <label for="ed-dept" class="form-label">
+              College / Department <span v-if="editModal.role !== 'ADMIN'" style="color: #dc2626">*</span>
+            </label>
+            <select
+              id="ed-dept"
+              v-model="editModal.department"
+              class="form-select"
+              :required="editModal.role !== 'ADMIN'"
+              @change="onEditDepartmentChange"
+            >
+              <option value="" :disabled="editModal.role !== 'ADMIN'">
+                {{ editModal.role === 'ADMIN' ? 'University-wide / None' : 'Select College / Department...' }}
+              </option>
+              <option
+                v-if="editModal.department && !getDepartmentByCode(editModal.department)"
+                :value="editModal.department"
+              >
+                {{ editModal.department }}
+              </option>
+              <option v-for="dept in CSU_DEPARTMENTS" :key="dept.code" :value="dept.code">
+                {{ dept.label }}
+              </option>
+            </select>
+          </div>
+          <div v-if="editModal.role !== 'ADMIN'" class="form-group">
+            <label for="ed-prog-sel" class="form-label">
+              {{ editModal.role === 'INSTRUCTOR' ? 'Program Offered (Optional)' : 'Program Offered' }}
+            </label>
+            <select
+              id="ed-prog-sel"
+              v-model="editModal.program"
+              class="form-select"
+              :disabled="!editModal.department"
+            >
+              <option value="">
+                {{
+                  !editModal.department
+                    ? 'Select a college first...'
+                    : editModal.role === 'INSTRUCTOR'
+                      ? 'All / Department-wide'
+                      : 'Select Program...'
+                }}
+              </option>
+              <option
+                v-if="editModal.program && !editPrograms.includes(editModal.program)"
+                :value="editModal.program"
+              >
+                {{ editModal.program }}
+              </option>
+              <option v-for="prog in editPrograms" :key="prog" :value="prog">
+                {{ prog }}
+              </option>
+            </select>
+          </div>
+          <FormField
+            v-else
+            v-model="editModal.program_or_title"
+            name="ed_prog"
+            label="Role / Title"
+            placeholder="e.g. System Administrator"
+          />
         </div>
+        <FormField
+          v-if="editModal.role === 'INSTRUCTOR'"
+          v-model="editModal.program_or_title"
+          name="ed_rank"
+          label="Academic Rank / Title"
+          placeholder="e.g. Instructor II, Assistant Professor III"
+        />
         <FormField
           v-model="editModal.password"
           name="ed_pwd"
@@ -589,7 +714,7 @@ async function handleProvision() {
         <div class="form-grid-2">
           <div class="form-group">
             <label for="u-role" class="form-label">Role *</label>
-            <select id="u-role" v-model="form.role" class="form-select">
+            <select id="u-role" v-model="form.role" class="form-select" @change="onProvisionRoleChange">
               <option value="INSTRUCTOR">INSTRUCTOR</option>
               <option value="ADMIN">ADMIN</option>
               <option value="STUDENT">STUDENT</option>
@@ -598,14 +723,64 @@ async function handleProvision() {
           <FormField v-model="form.institutional_id" name="u_id" label="Institutional ID" placeholder="FAC-2026-099" />
         </div>
         <div class="form-grid-2">
-          <FormField v-model="form.department" name="u_dept" label="Department" />
+          <div class="form-group">
+            <label for="u-dept" class="form-label">
+              College / Department <span v-if="form.role !== 'ADMIN'" style="color: #dc2626">*</span>
+            </label>
+            <select
+              id="u-dept"
+              v-model="form.department"
+              class="form-select"
+              :required="form.role !== 'ADMIN'"
+              @change="onProvisionDepartmentChange"
+            >
+              <option value="" :disabled="form.role !== 'ADMIN'">
+                {{ form.role === 'ADMIN' ? 'University-wide / None' : 'Select College / Department...' }}
+              </option>
+              <option v-for="dept in CSU_DEPARTMENTS" :key="dept.code" :value="dept.code">
+                {{ dept.label }}
+              </option>
+            </select>
+          </div>
+          <div v-if="form.role !== 'ADMIN'" class="form-group">
+            <label for="u-prog-sel" class="form-label">
+              {{ form.role === 'INSTRUCTOR' ? 'Program Offered (Optional)' : 'Program Offered' }}
+            </label>
+            <select
+              id="u-prog-sel"
+              v-model="form.program"
+              class="form-select"
+              :disabled="!form.department"
+            >
+              <option value="">
+                {{
+                  !form.department
+                    ? 'Select a college first...'
+                    : form.role === 'INSTRUCTOR'
+                      ? 'All / Department-wide'
+                      : 'Select Program...'
+                }}
+              </option>
+              <option v-for="prog in provisionPrograms" :key="prog" :value="prog">
+                {{ prog }}
+              </option>
+            </select>
+          </div>
           <FormField
+            v-else
             v-model="form.program_or_title"
             name="u_title"
             :label="programOrTitleLabel"
             :placeholder="programOrTitlePlaceholder"
           />
         </div>
+        <FormField
+          v-if="form.role === 'INSTRUCTOR'"
+          v-model="form.program_or_title"
+          name="u_title_rank"
+          :label="programOrTitleLabel"
+          :placeholder="programOrTitlePlaceholder"
+        />
         <FormField v-model="form.password" name="u_pwd" label="Initial Password" type="password" required />
 
         <div v-if="form.role === 'INSTRUCTOR'" class="provision-courses-box mt-3">

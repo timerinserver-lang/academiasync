@@ -83,7 +83,7 @@ export default defineEventHandler(async (event) => {
     first_name,
     last_name,
     institutional_id: instId,
-    department: body?.department ? String(body.department).trim() : 'CCIS',
+    department: body?.department ? String(body.department).trim() : null,
     program_or_title: body?.program_or_title ? String(body.program_or_title).trim() : null,
     contact_number: body?.contact_number ? String(body.contact_number).trim() : null,
   })

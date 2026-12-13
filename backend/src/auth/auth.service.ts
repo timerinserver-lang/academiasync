@@ -117,7 +117,7 @@ export class AuthService {
             firstName,
             lastName,
             institutionalId,
-            department: dto.department || 'CCIS',
+            department: (dto.department || '').trim() || null,
             programOrTitle: (dto.programOrTitle || dto.program_or_title || '').trim() || null,
             contactNumber: dto.contactNumber || dto.contact_number || null,
           },

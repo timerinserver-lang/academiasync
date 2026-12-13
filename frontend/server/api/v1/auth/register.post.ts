@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
   const email = String(body?.email || '').trim().toLowerCase()
   const password = String(body?.password || '')
   const institutional_id = String(body?.institutional_id || '').trim()
-  const department = body?.department ? String(body.department).trim() : 'CCIS'
+  const department = body?.department ? String(body.department).trim() : null
   const program_or_title = body?.program_or_title ? String(body.program_or_title).trim() : null
   const verification_proof_url = body?.verification_proof_url
     ? String(body.verification_proof_url).trim()
