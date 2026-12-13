@@ -171,7 +171,7 @@ async function signOut() {
           </div>
           <div class="info-tile">
             <span class="text-xs text-muted">Program &amp; Department</span>
-            <strong>{{ auth.user?.profile?.program_or_title || '—' }} · {{ auth.user?.profile?.department || 'CCIS' }}</strong>
+            <strong>{{ auth.user?.profile?.program_or_title || '—' }} · {{ auth.user?.profile?.department || '—' }}</strong>
           </div>
         </div>
 

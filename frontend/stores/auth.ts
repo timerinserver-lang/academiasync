@@ -170,8 +170,25 @@ export const useAuthStore = defineStore('auth', () => {
         headers: { Authorization: `Bearer ${token.value}` },
       })
       updateUser(me)
-    } catch {
-      clearSession()
+    } catch (err: any) {
+      const status = err?.statusCode || err?.response?.status
+      if (status === 401) {
+        if (refreshToken.value) {
+          const refreshed = await tryRefresh()
+          if (refreshed && token.value) {
+            try {
+              const me = await $fetch<User>(`${config.public.apiBase}/auth/me`, {
+                headers: { Authorization: `Bearer ${token.value}` },
+              })
+              updateUser(me)
+              return
+            } catch {
+              // fall through to clearSession
+            }
+          }
+        }
+        clearSession()
+      }
     }
   }
 

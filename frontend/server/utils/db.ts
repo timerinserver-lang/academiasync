@@ -1605,22 +1605,33 @@ export async function persistDb(): Promise<void> {
   db.schema_version = DB_SCHEMA_VERSION
   const supa = getSupabasePersistenceConfig()
   if (supa) {
-    const resp = await fetch(`${supa.url}/rest/v1/rpc/academiasync_put_state`, {
-      method: 'POST',
-      headers: {
-        apikey: supa.key,
-        Authorization: `Bearer ${supa.key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        p_secret: supa.secret,
-        p_schema_version: DB_SCHEMA_VERSION,
-        p_state: db,
-      }),
+    const body = JSON.stringify({
+      p_secret: supa.secret,
+      p_schema_version: DB_SCHEMA_VERSION,
+      p_state: db,
     })
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '')
-      console.error(`[academiasync] Failed to persist state to Supabase (${resp.status}): ${errText}`)
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const resp = await fetch(`${supa.url}/rest/v1/rpc/academiasync_put_state`, {
+          method: 'POST',
+          headers: {
+            apikey: supa.key,
+            Authorization: `Bearer ${supa.key}`,
+            'Content-Type': 'application/json',
+          },
+          body,
+        })
+        if (resp.ok) return
+        const errText = await resp.text().catch(() => '')
+        console.error(
+          `[academiasync] Failed to persist state to Supabase (attempt ${attempt}, ${resp.status}): ${errText}`
+        )
+      } catch (err) {
+        console.error(`[academiasync] Supabase persist network error (attempt ${attempt}):`, err)
+      }
+      if (attempt === 1) {
+        await new Promise((r) => setTimeout(r, 250))
+      }
     }
     return
   }
